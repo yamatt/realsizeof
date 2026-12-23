@@ -28,12 +28,18 @@
 		placements,
 		onRemove,
 		onDrag,
-		onRotate
+		onRotate,
+		initialCenter,
+		initialZoom,
+		onViewportChange
 	}: {
 		placements: Placement[];
 		onRemove: (id: string) => void;
 		onDrag: (id: string, currentCenter: GeoJSON.Position) => void;
 		onRotate: (id: string, rotation: number) => void;
+		initialCenter?: GeoJSON.Position;
+		initialZoom?: number;
+		onViewportChange?: (center: GeoJSON.Position, zoom: number) => void;
 	} = $props();
 
 	let container: HTMLDivElement;
@@ -678,8 +684,11 @@
 		map = new Map({
 			container,
 			style,
-			center: [0, 20],
-			zoom: 1.5,
+			// GeoJSON.Position is typed as number[], not the [number, number]
+			// tuple LngLatLike wants -- safe to assert here since it's always
+			// built from a two-element [lng, lat] array (urlState.ts).
+			center: (initialCenter as [number, number] | undefined) ?? [0, 20],
+			zoom: initialZoom ?? 1.5,
 			attributionControl: false
 		});
 
@@ -693,6 +702,16 @@
 
 		map.on('load', () => {
 			mapReady = true;
+		});
+
+		// Feeds the shareable-URL state (urlState.ts via +page.svelte): fires
+		// for every kind of view change, ours (ensureVisible's fitBounds) and
+		// the user's own pan/zoom alike, so the URL always reflects wherever
+		// the map actually ends up.
+		map.on('moveend', () => {
+			if (!map || !onViewportChange) return;
+			const center = map.getCenter();
+			onViewportChange([center.lng, center.lat], map.getZoom());
 		});
 
 		// Catches a drag release outside the map canvas (e.g. a fast drag

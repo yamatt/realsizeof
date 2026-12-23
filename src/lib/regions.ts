@@ -37,13 +37,31 @@ export interface Placement {
 	rotation: number;
 }
 
-export function createPlacement(id: string, region: RegionFeature, color: string): Placement {
+function homeCenterOf(region: RegionFeature): GeoJSON.Position {
 	const bounds = geometryBounds(region.geometry);
 	// A GeometryCollection (not produced by this app's own data) has no
 	// bounds to anchor on; falls back to the world's centre rather than
 	// crashing, since this is a defensive fallback, not an expected path.
-	const center = bounds ? boundsCenter(bounds) : [0, 0];
+	return bounds ? boundsCenter(bounds) : [0, 0];
+}
+
+export function createPlacement(id: string, region: RegionFeature, color: string): Placement {
+	const center = homeCenterOf(region);
 	return { id, region, color, homeCenter: center, currentCenter: center, rotation: 0 };
+}
+
+// Rebuilds a placement from URL state (urlState.ts): same homeCenter
+// derivation as createPlacement (deterministic from the region's own
+// geometry, so it doesn't need to travel in the URL), but current position
+// and rotation come from what was shared rather than defaults.
+export function restorePlacement(
+	id: string,
+	region: RegionFeature,
+	color: string,
+	currentCenter: GeoJSON.Position,
+	rotation: number
+): Placement {
+	return { id, region, color, homeCenter: homeCenterOf(region), currentCenter, rotation };
 }
 
 export async function loadCountries(): Promise<RegionFeature[]> {
