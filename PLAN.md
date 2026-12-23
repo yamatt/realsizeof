@@ -73,7 +73,7 @@ This needs more thought than it first looks like, because we now have (at least)
 ### 6a. Countries
 - Source: [Natural Earth](https://www.naturalearthdata.com/) (public domain) is the standard choice — comes in multiple resolutions (1:10m / 1:50m / 1:110m), has a sensible country list, permissive license, and is what most "compare country sizes" projects use. Alternative: [geoBoundaries](https://www.geoboundaries.org/) (also open, slightly different disputed-territory handling).
 - Need a name → ISO code → geometry lookup for the search box (e.g. ISO 3166-1 alpha-2/alpha-3 + common names, so "UK"/"United Kingdom"/"Great Britain" all resolve).
-- **Open question:** how to handle disputed territories / multiple names for the same place / micro-states with tiny geometry that's hard to grab and drag. Probably: ship Natural Earth's own country list as-is for v1, revisit specific disputes only if they come up.
+- **Open question, no solution yet:** how to handle disputed territories / multiple names for the same place / micro-states with tiny geometry that's hard to grab and drag. Confirmed as a real issue, but nobody has a concrete fix in mind right now — default/fallback for v1 is to just ship Natural Earth's own country list as-is and revisit specific disputes only if/when they come up as actual complaints, rather than trying to solve it up front.
 
 ### 6b. Seas, oceans, large lakes
 - Oceans and lakes: Natural Earth also ships physical-vectors layers for oceans and lakes (`ne_*_ocean`, `ne_*_lakes`), so the same pipeline/source can likely cover large lakes and the major oceans without a second dataset.
