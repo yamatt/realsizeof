@@ -13,15 +13,19 @@
 	import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import type { Placement } from './regions';
+	import { geometryBounds } from './geometry';
+	import { repositionGeometry, toMercator, fromMercator, type MercatorPoint } from './projection';
 
 	setWorkerUrl(maplibreWorkerUrl);
 
 	let {
 		placements,
-		onRemove
+		onRemove,
+		onDrag
 	}: {
 		placements: Placement[];
 		onRemove: (id: string) => void;
+		onDrag: (id: string, currentCenter: GeoJSON.Position) => void;
 	} = $props();
 
 	let container: HTMLDivElement;
@@ -59,12 +63,21 @@
 
 	// One feature per placement, each carrying its placement id and colour so
 	// a single source/layer pair can render all of them at once, each in its
-	// own colour, via a data-driven paint expression.
+	// own colour, via a data-driven paint expression. The rendered geometry
+	// is always put through repositionGeometry (PLAN.md §4) rather than the
+	// region's raw home geometry -- for a placement that hasn't been dragged,
+	// homeCenter === currentCenter, which is an identity transform, so this
+	// needs no special-casing for "not yet dragged".
 	function toFeatureCollection(placements: Placement[]): GeoJSON.FeatureCollection {
 		return {
 			type: 'FeatureCollection',
 			features: placements.map((placement) => ({
 				...placement.region,
+				geometry: repositionGeometry(
+					placement.region.geometry,
+					placement.homeCenter,
+					placement.currentCenter
+				),
 				properties: {
 					...placement.region.properties,
 					placementId: placement.id,
@@ -74,72 +87,70 @@
 		};
 	}
 
-	// A region's lng/lat bounding box. Handles geometry that crosses the
-	// antimeridian (New Zealand, Fiji, Russia's Chukotka, ...): confirmed
-	// directly against New Zealand's own data, whose raw longitudes range
-	// from -176.89 to 178.54 -- read naively that's a ~355deg-wide box that
-	// overlaps almost any view, so a region there always looked "already
-	// visible" no matter where the camera actually was.
-	//
-	// Computed two ways -- raw, and with negative longitudes shifted by
-	// +360 (wrapping them onto the other side of the antimeridian) -- and
-	// whichever is narrower is the real extent: an ordinary region's raw
-	// box is already its narrowest true width, while a dateline-crossing
-	// one's shifted box collapses from ~355deg down to its real size (here,
-	// ~4.6deg). MapLibre accepts longitudes outside +-180 directly (as an
-	// unwrapped, continuous world position), so the shifted box can be used
-	// as-is for both the visibility check and fitBounds below.
-	type NestedPosition = GeoJSON.Position | NestedPosition[];
-
-	function regionBounds(
-		region: Placement['region']
-	): [[number, number], [number, number]] | undefined {
-		// All region data so far is Polygon/MultiPolygon (scripts/build-regions.mjs);
-		// a GeometryCollection has no single coordinates tree to walk.
-		if (region.geometry.type === 'GeometryCollection') return undefined;
-
-		let minLng = Infinity;
-		let minLat = Infinity;
-		let maxLng = -Infinity;
-		let maxLat = -Infinity;
-		let minShiftedLng = Infinity;
-		let maxShiftedLng = -Infinity;
-		function visit(coordinates: NestedPosition): void {
-			if (typeof coordinates[0] === 'number') {
-				const [lng, lat] = coordinates as GeoJSON.Position;
-				const shiftedLng = lng < 0 ? lng + 360 : lng;
-				if (lng < minLng) minLng = lng;
-				if (lng > maxLng) maxLng = lng;
-				if (shiftedLng < minShiftedLng) minShiftedLng = shiftedLng;
-				if (shiftedLng > maxShiftedLng) maxShiftedLng = shiftedLng;
-				if (lat < minLat) minLat = lat;
-				if (lat > maxLat) maxLat = lat;
-			} else {
-				for (const part of coordinates as NestedPosition[]) visit(part);
-			}
-		}
-		visit(region.geometry.coordinates);
-		if (!isFinite(minLng)) return undefined;
-		const useShifted = maxShiftedLng - minShiftedLng < maxLng - minLng;
-		return useShifted
-			? [
-					[minShiftedLng, minLat],
-					[maxShiftedLng, maxLat]
-				]
-			: [
-					[minLng, minLat],
-					[maxLng, maxLat]
-				];
-	}
-
 	// Newly-placed regions outside the current view are panned/zoomed into
 	// view; previously-placed ones already on screen (or already checked)
 	// are left where the user put the camera.
 	let seenPlacementIds = new Set<string>();
 
+	// Drag state (PLAN.md §4/milestone 5). Tracked in Mercator-projected
+	// space, not raw lng/lat or screen pixels: Mercator XY is linear under
+	// translation regardless of the map's current zoom/pan, so a pointer
+	// delta computed this way (via unproject, which already accounts for
+	// the live view) moves the shape exactly as far as the cursor moved,
+	// and keeps working correctly even if the view changes mid-drag.
+	//
+	// `startPointerXY`/`startCenterXY` are captured once at mousedown so the
+	// drag preserves wherever on the shape the user actually grabbed it --
+	// the shape moves by the same delta as the cursor, it doesn't snap its
+	// centre to the cursor on pickup.
+	let dragState:
+		| { placementId: string; startPointerXY: MercatorPoint; startCenterXY: MercatorPoint }
+		| undefined;
+	// Coalesces drag updates to at most one per animation frame (PLAN.md §4
+	// performance requirements), rather than dispatching one on every raw
+	// pointermove event.
+	let pendingDragCenter: GeoJSON.Position | undefined;
+	let dragFrameRequested = false;
+
+	const emptyFeatureCollection: GeoJSON.FeatureCollection = {
+		type: 'FeatureCollection',
+		features: []
+	};
+
+	function endDrag() {
+		if (!dragState || !map) return;
+		const { placementId } = dragState;
+		const finalCenter = pendingDragCenter;
+		dragState = undefined;
+		pendingDragCenter = undefined;
+		map.dragPan.enable();
+		map.getCanvas().style.cursor = '';
+		// Mousedown always moves the grabbed placement into 'dragging-region'
+		// (see there), even for a plain click or the first click of a
+		// double-click that never actually moves -- so this must always put
+		// it back, not only when there was net movement (confirmed directly:
+		// skipping this when finalCenter was unset left a double-clicked
+		// placement stranded in 'dragging-region' and invisible to
+		// placedRegionAt's 'placed-regions'-only query, silently breaking
+		// removal). onDrag (committing a new position to the parent) is
+		// still only called when something actually moved.
+		if (finalCenter) onDrag(placementId, finalCenter);
+		const settled = placements.map((placement) =>
+			placement.id === placementId && finalCenter
+				? { ...placement, currentCenter: finalCenter }
+				: placement
+		);
+		(map.getSource('placed-regions') as GeoJSONSource | undefined)?.setData(
+			toFeatureCollection(settled)
+		);
+		(map.getSource('dragging-region') as GeoJSONSource | undefined)?.setData(
+			emptyFeatureCollection
+		);
+	}
+
 	function ensureVisible(region: Placement['region']) {
 		if (!map) return;
-		const bounds = regionBounds(region);
+		const bounds = geometryBounds(region.geometry);
 		if (!bounds) return;
 		const [[minLng, minLat], [maxLng, maxLat]] = bounds;
 		const view = map.getBounds();
@@ -169,6 +180,32 @@
 				source: 'placed-regions',
 				paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.85 }
 			});
+			// A second source+layer holding only the one placement actively
+			// being dragged (PLAN.md §4 performance requirements): setData()
+			// retessellates everything in a source, so without this, updating
+			// 'placed-regions' on every drag frame would retessellate every
+			// OTHER placed region too, not just the one moving -- wasted work
+			// that only grows with how many regions are on screen. Added on
+			// top of 'placed-regions', so the dragged shape draws over other
+			// placed regions while moving.
+			//
+			// In this project's own sandboxed/software-rendered (no real GPU)
+			// test environment, measured drag-frame JS work (the transform +
+			// this setData call) at 3-11ms regardless of this split -- a
+			// software renderer here was the dominant cost, confirmed by the
+			// same slowdown appearing when just panning or zooming with
+			// nothing placed at all. This split is still worth keeping: it
+			// scales correctly (cost per drag frame no longer grows with the
+			// number of OTHER placed regions), which matters most on a real
+			// but weaker device (older/integrated/mobile GPU) that this
+			// sandboxed test environment can't represent.
+			map.addSource('dragging-region', { type: 'geojson', data: emptyFeatureCollection });
+			map.addLayer({
+				id: 'dragging-region',
+				type: 'fill',
+				source: 'dragging-region',
+				paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.85 }
+			});
 			// Double-click, not a single click: a single click on a placed
 			// region is reserved for starting a drag (PLAN.md §3.3/milestone 5).
 			//
@@ -196,7 +233,13 @@
 					[point.x - hitTolerancePx, point.y - hitTolerancePx],
 					[point.x + hitTolerancePx, point.y + hitTolerancePx]
 				];
-				const hits = map!.queryRenderedFeatures(box, { layers: ['placed-regions'] });
+				// Includes 'dragging-region' too, not just 'placed-regions':
+				// defensive, since a placement can (briefly, or if some future
+				// change reintroduces a gap like the one endDrag's own comment
+				// describes) sit in the drag-only source instead.
+				const hits = map!.queryRenderedFeatures(box, {
+					layers: ['placed-regions', 'dragging-region']
+				});
 				if (hits.length === 0) return undefined;
 				if (hits.length === 1) return hits[0].properties?.placementId;
 
@@ -267,9 +310,67 @@
 					onRemove(placementId);
 				}
 			});
-			map.on('mousemove', (event) => {
-				map!.getCanvas().style.cursor = placedRegionAt(event.point) ? 'pointer' : '';
+
+			// Single click-and-hold starts a drag; double-click (above) is
+			// reserved for removal, so this doesn't fire on the first click of
+			// a double-click (dragging a few pixels before a dblclick's second
+			// click can land is an accepted, minor edge case, not one worth
+			// extra complexity to fully distinguish).
+			map.on('mousedown', (event) => {
+				const placementId = placedRegionAt(event.point);
+				if (typeof placementId !== 'string') return;
+				const placement = placements.find((candidate) => candidate.id === placementId);
+				if (!placement) return;
+				event.preventDefault(); // don't also start MapLibre's own map-drag-to-pan
+				map!.dragPan.disable();
+				map!.getCanvas().style.cursor = 'grabbing';
+				const pointer = map!.unproject(event.point);
+				dragState = {
+					placementId,
+					startPointerXY: toMercator([pointer.lng, pointer.lat]),
+					startCenterXY: toMercator(placement.currentCenter)
+				};
+				// Move the grabbed placement out of the shared source into the
+				// drag-only one -- see the comment where 'dragging-region' is
+				// created, above.
+				const staticPlacements = placements.filter((candidate) => candidate.id !== placementId);
+				(map!.getSource('placed-regions') as GeoJSONSource).setData(
+					toFeatureCollection(staticPlacements)
+				);
+				(map!.getSource('dragging-region') as GeoJSONSource).setData(
+					toFeatureCollection([placement])
+				);
 			});
+
+			map.on('mousemove', (event) => {
+				if (!dragState) {
+					map!.getCanvas().style.cursor = placedRegionAt(event.point) ? 'pointer' : '';
+					return;
+				}
+				const pointer = map!.unproject(event.point);
+				const pointerXY = toMercator([pointer.lng, pointer.lat]);
+				pendingDragCenter = fromMercator({
+					x: dragState.startCenterXY.x + (pointerXY.x - dragState.startPointerXY.x),
+					y: dragState.startCenterXY.y + (pointerXY.y - dragState.startPointerXY.y)
+				});
+				if (dragFrameRequested) return;
+				dragFrameRequested = true;
+				// The per-frame hot path: only 'dragging-region' (a single
+				// feature) is retessellated here, not the whole placements set --
+				// onDrag (updating the parent's own placements state) is
+				// deferred to drag end, in endDrag, not called per frame.
+				requestAnimationFrame(() => {
+					dragFrameRequested = false;
+					if (!dragState || !pendingDragCenter || !map) return;
+					const placement = placements.find((candidate) => candidate.id === dragState!.placementId);
+					if (!placement) return;
+					(map.getSource('dragging-region') as GeoJSONSource | undefined)?.setData(
+						toFeatureCollection([{ ...placement, currentCenter: pendingDragCenter }])
+					);
+				});
+			});
+
+			map.on('mouseup', endDrag);
 		}
 
 		for (const placement of placements) {
@@ -295,9 +396,21 @@
 		map.on('load', () => {
 			mapReady = true;
 		});
+
+		// Catches a drag release outside the map canvas (e.g. a fast drag
+		// that ends past the map's edge) -- map.on('mouseup', ...) alone only
+		// fires for a release within the canvas itself.
+		window.addEventListener('mouseup', endDrag);
 	});
 
 	onDestroy(() => {
+		// onDestroy, unlike onMount, also runs during SSR/prerendering
+		// cleanup (confirmed directly -- the build crashed here with
+		// "window is not defined" before this guard was added), where there
+		// is no window and onMount above never ran to add the listener.
+		if (typeof window !== 'undefined') {
+			window.removeEventListener('mouseup', endDrag);
+		}
 		map?.remove();
 		removeProtocol('pmtiles');
 	});

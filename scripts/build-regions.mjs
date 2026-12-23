@@ -28,6 +28,18 @@
 // and no name, so names are resolved here at build time via
 // `i18n-iso-countries` and baked into the output -- the client only ever
 // gets plain GeoJSON, never a country-name-lookup library of its own.
+//
+// After assembly, the whole set is further simplified with mapshaper
+// (topology-aware, so adjacent countries' shared borders stay matched --
+// no gaps/slivers introduced between them) down to 10% of its points.
+// Confirmed directly this doesn't visibly hurt even a long, coastline-heavy
+// case (Chile) at the whole-world comparison scale this app is for, and
+// it's worth doing regardless of any one measured framerate: a ~6x smaller
+// download and ~6x fewer vertices to tessellate on every render, which
+// matters most precisely on the weaker/mobile/integrated GPUs PLAN.md's
+// accessibility goals already care about. `keep-shapes` stops it from
+// deleting a shape outright, which would otherwise undo the small-state
+// merge-in just above.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,6 +47,7 @@ import countries from 'i18n-iso-countries';
 import en from 'i18n-iso-countries/langs/en.json' with { type: 'json' };
 import countryLand10km from '@geo-maps/countries-land-10km/map.geo.json' with { type: 'json' };
 import countryLand1km from '@geo-maps/countries-land-1km/map.geo.json' with { type: 'json' };
+import mapshaper from 'mapshaper';
 
 countries.registerLocale(en);
 
@@ -70,6 +83,12 @@ for (const sourceFeature of countryLand1km.features) {
 
 const countriesGeoJSON = { type: 'FeatureCollection', features };
 
+const simplifyOutput = await mapshaper.applyCommands(
+	'-i input.geojson -simplify 10% keep-shapes -o output.geojson',
+	{ 'input.geojson': JSON.stringify(countriesGeoJSON) }
+);
+const simplified = JSON.parse(simplifyOutput['output.geojson']);
+
 mkdirSync(outputDir, { recursive: true });
-writeFileSync(outputPath, JSON.stringify(countriesGeoJSON));
-console.log(`Wrote ${outputPath} (${features.length} countries)`);
+writeFileSync(outputPath, JSON.stringify(simplified));
+console.log(`Wrote ${outputPath} (${simplified.features.length} countries)`);

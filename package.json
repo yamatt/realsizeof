@@ -39,6 +39,7 @@
 		"eslint-plugin-svelte": "^3.24.1",
 		"globals": "^17.14.0",
 		"i18n-iso-countries": "^7.14.0",
+		"mapshaper": "^0.8.26",
 		"prettier": "^3.10.1",
 		"prettier-plugin-svelte": "^4.1.1",
 		"svelte": "^5.57.3",

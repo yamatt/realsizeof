@@ -1,4 +1,5 @@
 import { asset } from '$app/paths';
+import { boundsCenter, geometryBounds } from './geometry';
 
 export type RegionKind = 'country';
 
@@ -14,10 +15,29 @@ export type RegionFeature = GeoJSON.Feature<GeoJSON.Geometry, RegionProperties>;
 // once, each removable). `id` identifies this placement, not the region --
 // deliberately distinct, since the same region can be placed more than
 // once (e.g. to compare a copy dragged elsewhere against the original).
+//
+// `homeCenter` and `currentCenter` are both the region's bounding-box
+// midpoint (PLAN.md §4/§6a), not a true area-weighted centroid -- `home`
+// is fixed at placement time (the region's real position, and the
+// reference latitude its true size is anchored to); `current` moves as
+// the region is dragged, and is what WorldMap.svelte's scale-correction
+// transform actually renders. The two start identical (freshly placed,
+// not yet dragged); dragging only ever changes `current`.
 export interface Placement {
 	id: string;
 	region: RegionFeature;
 	color: string;
+	homeCenter: GeoJSON.Position;
+	currentCenter: GeoJSON.Position;
+}
+
+export function createPlacement(id: string, region: RegionFeature, color: string): Placement {
+	const bounds = geometryBounds(region.geometry);
+	// A GeometryCollection (not produced by this app's own data) has no
+	// bounds to anchor on; falls back to the world's centre rather than
+	// crashing, since this is a defensive fallback, not an expected path.
+	const center = bounds ? boundsCenter(bounds) : [0, 0];
+	return { id, region, color, homeCenter: center, currentCenter: center };
 }
 
 export async function loadCountries(): Promise<RegionFeature[]> {
