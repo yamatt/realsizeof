@@ -137,7 +137,8 @@ This needs more thought than it first looks like, because we now have (at least)
 
 ## 9. Accessibility & mobile
 
-- Touch drag must work as well as mouse drag (pointer events, not mouse-only listeners).
+- **✅ Touch drag: done, verified directly.** MapLibre dispatches touch interaction as its own `touchstart`/`touchmove`/`touchend`/`touchcancel` events, distinct from the mouse events — these weren't wired up at all initially (an oversight caught by a direct question about phone use, not by testing), so dragging simply didn't respond to touch until added. A single finger starts/continues a drag the same way a mouse does; a second finger joining mid-drag hands off to MapLibre's own native pinch/rotate instead of fighting it.
+- **✅ Removal on touch: done, but needed its own fix.** Double-click-to-remove doesn't have a touch equivalent for free — confirmed directly that a real double-tap does **not** fire MapLibre's own `dblclick` map event (that handler only drives the library's internal double-tap-to-zoom, not the public event used elsewhere in this app). Double-tap-to-remove is implemented explicitly instead: two taps on the same placement within 400ms. Verified with a pure touch test (no mouse involved at all) that this correctly removes a region.
 - Search box must be keyboard-navigable (type-ahead, arrow keys through results, enter to select).
 - Dragged shapes need _some_ non-pointer way to be manipulated for keyboard/screen-reader users (v1.1 candidate above) — flagging now so it's not forgotten entirely.
 - Color choice for "random colour per country" should avoid pure-random picks that could produce poor contrast against ocean/land or against each other — pick from a curated palette randomly rather than fully random RGB.

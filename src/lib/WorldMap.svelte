@@ -112,12 +112,21 @@
 	let pendingDragCenter: GeoJSON.Position | undefined;
 	let dragFrameRequested = false;
 
+	// Touch has no native double-click: confirmed directly that a real
+	// double-tap does not fire MapLibre's own 'dblclick' map event (it only
+	// drives that handler's internal double-tap-to-zoom, not the public
+	// event), so double-tap-to-remove is detected explicitly here instead --
+	// two touch taps landing on the same placement within this window.
+	let lastTapPlacementId: string | undefined;
+	let lastTapTime = 0;
+	const DOUBLE_TAP_MS = 400;
+
 	const emptyFeatureCollection: GeoJSON.FeatureCollection = {
 		type: 'FeatureCollection',
 		features: []
 	};
 
-	function endDrag() {
+	function endDrag(isTouch = false) {
 		if (!dragState || !map) return;
 		const { placementId } = dragState;
 		const finalCenter = pendingDragCenter;
@@ -125,7 +134,24 @@
 		pendingDragCenter = undefined;
 		map.dragPan.enable();
 		map.getCanvas().style.cursor = '';
-		// Mousedown always moves the grabbed placement into 'dragging-region'
+		if (isTouch && !finalCenter) {
+			const now = Date.now();
+			if (lastTapPlacementId === placementId && now - lastTapTime < DOUBLE_TAP_MS) {
+				lastTapPlacementId = undefined;
+				onRemove(placementId);
+				const remaining = placements.filter((placement) => placement.id !== placementId);
+				(map.getSource('placed-regions') as GeoJSONSource | undefined)?.setData(
+					toFeatureCollection(remaining)
+				);
+				(map.getSource('dragging-region') as GeoJSONSource | undefined)?.setData(
+					emptyFeatureCollection
+				);
+				return;
+			}
+			lastTapPlacementId = placementId;
+			lastTapTime = now;
+		}
+		// Mousedown/touchstart always moves the grabbed placement into 'dragging-region'
 		// (see there), even for a plain click or the first click of a
 		// double-click that never actually moves -- so this must always put
 		// it back, not only when there was net movement (confirmed directly:
@@ -146,6 +172,25 @@
 		(map.getSource('dragging-region') as GeoJSONSource | undefined)?.setData(
 			emptyFeatureCollection
 		);
+	}
+
+	// Named, stable closures (not inline arrows) so the same reference can be
+	// used for both map.on(...) and window.addEventListener(...) below, and
+	// then actually removed again in onDestroy -- removeEventListener only
+	// matches the exact function passed to addEventListener. Plain `endDrag`
+	// can't be used directly as a DOM/MapLibre event handler any more: both
+	// call a handler with the triggering event as its first argument, which
+	// would otherwise land in endDrag's own `isTouch` parameter.
+	function handleMouseUp() {
+		endDrag(false);
+	}
+	function handleTouchEnd() {
+		endDrag(true);
+	}
+	function handleTouchCancel() {
+		// A cancelled touch (e.g. the OS interrupting it) isn't a deliberate
+		// tap, so it shouldn't count toward double-tap-to-remove.
+		endDrag(false);
 	}
 
 	function ensureVisible(region: Placement['region']) {
@@ -311,20 +356,18 @@
 				}
 			});
 
-			// Single click-and-hold starts a drag; double-click (above) is
-			// reserved for removal, so this doesn't fire on the first click of
-			// a double-click (dragging a few pixels before a dblclick's second
-			// click can land is an accepted, minor edge case, not one worth
-			// extra complexity to fully distinguish).
-			map.on('mousedown', (event) => {
-				const placementId = placedRegionAt(event.point);
-				if (typeof placementId !== 'string') return;
+			// Single click-and-hold (or, on touch, a single-finger press, below)
+			// starts a drag; double-click (above) is reserved for removal, so
+			// this doesn't fire on the first click of a double-click (dragging
+			// a few pixels before a dblclick's second click can land is an
+			// accepted, minor edge case, not one worth extra complexity to
+			// fully distinguish).
+			function startDrag(placementId: string, point: { x: number; y: number }) {
 				const placement = placements.find((candidate) => candidate.id === placementId);
 				if (!placement) return;
-				event.preventDefault(); // don't also start MapLibre's own map-drag-to-pan
 				map!.dragPan.disable();
 				map!.getCanvas().style.cursor = 'grabbing';
-				const pointer = map!.unproject(event.point);
+				const pointer = map!.unproject([point.x, point.y]);
 				dragState = {
 					placementId,
 					startPointerXY: toMercator([pointer.lng, pointer.lat]),
@@ -340,14 +383,11 @@
 				(map!.getSource('dragging-region') as GeoJSONSource).setData(
 					toFeatureCollection([placement])
 				);
-			});
+			}
 
-			map.on('mousemove', (event) => {
-				if (!dragState) {
-					map!.getCanvas().style.cursor = placedRegionAt(event.point) ? 'pointer' : '';
-					return;
-				}
-				const pointer = map!.unproject(event.point);
+			function updateDrag(point: { x: number; y: number }) {
+				if (!dragState) return;
+				const pointer = map!.unproject([point.x, point.y]);
 				const pointerXY = toMercator([pointer.lng, pointer.lat]);
 				pendingDragCenter = fromMercator({
 					x: dragState.startCenterXY.x + (pointerXY.x - dragState.startPointerXY.x),
@@ -368,9 +408,59 @@
 						toFeatureCollection([{ ...placement, currentCenter: pendingDragCenter }])
 					);
 				});
+			}
+
+			map.on('mousedown', (event) => {
+				const placementId = placedRegionAt(event.point);
+				if (typeof placementId !== 'string') return;
+				event.preventDefault(); // don't also start MapLibre's own map-drag-to-pan
+				startDrag(placementId, event.point);
 			});
 
-			map.on('mouseup', endDrag);
+			map.on('mousemove', (event) => {
+				if (!dragState) {
+					map!.getCanvas().style.cursor = placedRegionAt(event.point) ? 'pointer' : '';
+					return;
+				}
+				updateDrag(event.point);
+			});
+
+			map.on('mouseup', handleMouseUp);
+
+			// Touch: MapLibre dispatches touch interaction as its own
+			// touchstart/touchmove/touchend/touchcancel events, never as the
+			// mouse events above (confirmed in maplibre-gl's own types --
+			// MapTouchEvent is a distinct event type from MapMouseEvent), so
+			// without these, a phone or tablet could never drag a region at
+			// all. Ignores any touch beyond the first, so a two-finger
+			// pinch/rotate gesture is left to MapLibre's own default handling
+			// rather than fighting a single-region drag for the same touch.
+			map.on('touchstart', (event) => {
+				if (event.points.length > 1) return;
+				const placementId = placedRegionAt(event.point);
+				if (typeof placementId !== 'string') return;
+				// Per MapTouchEvent's own docs, this is what suppresses
+				// MapLibre's default touchstart behaviour (map-drag-to-pan,
+				// two-finger zoom/rotate) for the rest of this touch, the
+				// touch equivalent of disabling dragPan for mousedown above.
+				event.preventDefault();
+				startDrag(placementId, event.point);
+			});
+
+			map.on('touchmove', (event) => {
+				if (!dragState) return;
+				if (event.points.length > 1) {
+					// A second finger joined mid-drag: let native pinch/rotate
+					// take over rather than fighting it with a region drag.
+					endDrag();
+					return;
+				}
+				event.preventDefault();
+				updateDrag(event.point);
+			});
+
+			map.on('touchend', handleTouchEnd);
+			map.on('touchcancel', handleTouchCancel);
 		}
 
 		for (const placement of placements) {
@@ -398,9 +488,12 @@
 		});
 
 		// Catches a drag release outside the map canvas (e.g. a fast drag
-		// that ends past the map's edge) -- map.on('mouseup', ...) alone only
-		// fires for a release within the canvas itself.
-		window.addEventListener('mouseup', endDrag);
+		// that ends past the map's edge) -- map.on('mouseup'/'touchend'/
+		// 'touchcancel', ...) alone only fires for a release within the
+		// canvas itself.
+		window.addEventListener('mouseup', handleMouseUp);
+		window.addEventListener('touchend', handleTouchEnd);
+		window.addEventListener('touchcancel', handleTouchCancel);
 	});
 
 	onDestroy(() => {
@@ -409,7 +502,9 @@
 		// "window is not defined" before this guard was added), where there
 		// is no window and onMount above never ran to add the listener.
 		if (typeof window !== 'undefined') {
-			window.removeEventListener('mouseup', endDrag);
+			window.removeEventListener('mouseup', handleMouseUp);
+			window.removeEventListener('touchend', handleTouchEnd);
+			window.removeEventListener('touchcancel', handleTouchCancel);
 		}
 		map?.remove();
 		removeProtocol('pmtiles');
