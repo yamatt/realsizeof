@@ -14,8 +14,11 @@
 	});
 
 	function handleSelect(region: RegionFeature) {
-		if (placements.some((placement) => placement.id === region.properties.id)) return;
-		placements = [...placements, { id: region.properties.id, region, color: randomColor() }];
+		// A region can be placed more than once -- e.g. to compare one copy
+		// against another after dragging it elsewhere (milestone 5) -- so the
+		// placement's own id is generated fresh each time, distinct from the
+		// region's id, rather than reusing/deduplicating on region.properties.id.
+		placements = [...placements, { id: crypto.randomUUID(), region, color: randomColor() }];
 	}
 
 	function handleRemove(id: string) {

@@ -11,9 +11,9 @@ export interface RegionProperties {
 export type RegionFeature = GeoJSON.Feature<GeoJSON.Geometry, RegionProperties>;
 
 // One region currently placed on the map (PLAN.md §3.5/§3.6: several at
-// once, each removable). `id` is the region's own id, so a region can only
-// be placed once at a time -- placing it again while it's already on the
-// map is a no-op rather than a second overlapping copy.
+// once, each removable). `id` identifies this placement, not the region --
+// deliberately distinct, since the same region can be placed more than
+// once (e.g. to compare a copy dragged elsewhere against the original).
 export interface Placement {
 	id: string;
 	region: RegionFeature;

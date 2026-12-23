@@ -101,7 +101,12 @@
 		position: fixed;
 		top: 1rem;
 		left: 1rem;
-		z-index: 1;
+		/* Above the region list (z-index 1): on a narrow viewport the two
+		   panels' horizontal space already overlaps, and a long region list
+		   can grow tall enough to reach this height too -- the search box is
+		   the one actively being typed into, so it should never end up
+		   underneath and unclickable. */
+		z-index: 2;
 		width: min(20rem, calc(100vw - 2rem));
 		font-family: system-ui, sans-serif;
 	}

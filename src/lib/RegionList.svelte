@@ -50,7 +50,13 @@
 <style>
 	.region-panel {
 		position: fixed;
-		top: 1rem;
+		/* Bottom-right, not top: the search box sits top-left, and on a narrow
+		   (mobile) viewport the two panels are each wide enough that top-right
+		   would overlap it. Anchoring by `bottom` (not `top`) and capping
+		   `max-height` to the space above that anchor means a long list grows
+		   upward and then scrolls internally, instead of running off either
+		   edge of the screen. */
+		bottom: 1rem;
 		right: 1rem;
 		z-index: 1;
 		width: min(16rem, calc(100vw - 2rem));
@@ -63,6 +69,10 @@
 	}
 
 	.toggle {
+		/* Stays put while a long list scrolls beneath it (the panel itself,
+		   not just the list, is the scroll container -- see .region-panel). */
+		position: sticky;
+		top: 0;
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -70,7 +80,7 @@
 		box-sizing: border-box;
 		padding: 0.6rem 0.8rem;
 		border: none;
-		background: none;
+		background: white;
 		font-size: 0.95rem;
 		font-weight: 600;
 		text-align: left;
