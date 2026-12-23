@@ -20,9 +20,12 @@
 		"test": "npm run test:unit -- --run"
 	},
 	"devDependencies": {
+		"@babel/core": "^8.1.9",
+		"@babel/eslint-parser": "^8.1.8",
 		"@eslint/js": "^10.0.1",
 		"@sveltejs/adapter-static": "^4.0.1",
 		"@sveltejs/kit": "^3.2.0",
+		"@sveltejs/ts-content-mapper": "^0.2.2",
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",
 		"@types/node": "^26.6.12",
 		"eslint": "^10.15.0",
@@ -33,8 +36,7 @@
 		"prettier-plugin-svelte": "^4.1.1",
 		"svelte": "^5.57.3",
 		"svelte-check": "^4.7.8",
-		"typescript": "^6.0.3",
-		"typescript-eslint": "^8.72.2",
+		"typescript": "^7.1.2",
 		"vite": "^8.3.8",
 		"vitest": "^5.1.0"
 	},
