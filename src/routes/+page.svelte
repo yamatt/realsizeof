@@ -4,7 +4,7 @@
 	import SearchBox from '#lib/SearchBox.svelte';
 	import RegionList from '#lib/RegionList.svelte';
 	import {
-		loadCountries,
+		loadRegions,
 		createPlacement,
 		restorePlacement,
 		type RegionFeature,
@@ -37,7 +37,7 @@
 	let restored = $state(false);
 
 	onMount(async () => {
-		regions = await loadCountries();
+		regions = await loadRegions();
 		if (sharedState) {
 			placements = sharedState.p
 				.map((entry) => {

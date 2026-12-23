@@ -1,7 +1,7 @@
 import { asset } from '$app/paths';
 import { boundsCenter, geometryBounds } from './geometry';
 
-export type RegionKind = 'country';
+export type RegionKind = 'country' | 'continent';
 
 export interface RegionProperties {
 	id: string;
@@ -64,9 +64,24 @@ export function restorePlacement(
 	return { id, region, color, homeCenter: homeCenterOf(region), currentCenter, rotation };
 }
 
-export async function loadCountries(): Promise<RegionFeature[]> {
-	const response = await fetch(asset('regions/countries.geojson'));
+// `asset()`'s parameter is a literal union SvelteKit generates from the
+// actual static files present, so this takes the already-resolved URL
+// rather than a path -- a generic `path: string` parameter would widen
+// past that union at the call site below.
+async function loadFeatureCollection(url: string): Promise<RegionFeature[]> {
+	const response = await fetch(url);
 	const collection: GeoJSON.FeatureCollection<GeoJSON.Geometry, RegionProperties> =
 		await response.json();
 	return collection.features;
+}
+
+// Both files share one `{id, name, kind, geometry}` shape (PLAN.md §6d), so
+// the rest of the app -- search, placement, drag -- treats every region the
+// same regardless of which file it came from.
+export async function loadRegions(): Promise<RegionFeature[]> {
+	const [countryFeatures, continentFeatures] = await Promise.all([
+		loadFeatureCollection(asset('regions/countries.geojson')),
+		loadFeatureCollection(asset('regions/continents.geojson'))
+	]);
+	return [...countryFeatures, ...continentFeatures];
 }

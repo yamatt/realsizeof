@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Builds static/regions/countries.geojson: the searchable/draggable country
-// shapes (PLAN.md §6a). Continents, seas, oceans and lakes will join this
-// bundle later (§6b/§6c); countries come first since everything else in the
-// "pick a region, drag it around" flow needs this to exist first.
+// Builds static/regions/countries.geojson and static/regions/continents.geojson:
+// the searchable/draggable shapes behind PLAN.md §6a/§6c. Seas, oceans and
+// large lakes will join this bundle later (§6b); countries and continents
+// come first since everything else in the "pick a region, drag it around"
+// flow needs this to exist first.
 //
 // Source data is `@geo-maps/countries-land-10km` (OSM-derived, per-country
 // GeoJSON) -- the same family as the basemap's @geo-maps/earth-lands-1km
@@ -18,11 +19,30 @@
 // Jersey, ...) are small enough that pulling their geometry from the
 // -1km variant instead costs under 1,000 extra points combined, so they're
 // merged in here rather than accepting the gap. Two actual sovereign
-// states -- Monaco and Vatican City -- turn out to be missing from this
-// entire @geo-maps family at every resolution (both are enclaves small
-// enough that OSM-derived generalisation seems to drop them outright, not
-// a resolution tradeoff this script can fix) -- a known gap, flagged in
-// PLAN.md rather than silently left unmentioned.
+// states -- Monaco and Vatican City -- stay missing even from -1km (both
+// are enclaves small enough that generalisation drops them outright at
+// that resolution too); a further -100m fallback tier picks up anything
+// still missing after both of the above (confirmed to include both, and
+// checked systematically against the ISO 3166-1 list, not just these two
+// by name) -- this third tier is checked last, and only for the handful
+// of codes still missing by then, so it doesn't cost more than a few
+// hundred extra points despite the much finer resolution it draws from.
+//
+// Scotland and Wales aren't sovereign states, so they have no ISO 3166-1
+// code and no presence in any of the above at all. Their shapes come from
+// a different, one-off source instead: Natural Earth's admin-1 (states/
+// provinces) dataset, fetched once from its GitHub mirror
+// (nvkelso/natural-earth-vector), with each one's `geonunit` property
+// grouping its county-level pieces into the four UK constituent countries
+// (confirmed directly: England/Scotland/Wales/Northern Ireland are exactly
+// the four distinct `geonunit` values for `admin: "United Kingdom"`).
+// Dissolved per nation and trimmed down to just geometry + id + name,
+// committed as scripts/data/uk-nations.geojson rather than fetched live on
+// every build -- these boundaries don't change, and a live multi-megabyte
+// fetch on every build/CI run isn't worth the fragility for data this
+// static. Deliberately excluded from the continent dissolve below: their
+// land is already part of the United Kingdom's own shape, so including
+// them too would double it up.
 //
 // Antarctica is a separate special case, swapped in from `world-atlas`
 // (Natural Earth 1:10m) instead: @geo-maps' version flattens its entire
@@ -50,14 +70,29 @@
 // relocates which point acts as the "pole" for this one shape, from the
 // real pole (where Mercator cannot render it) to ANTARCTICA_FAKE_POLE,
 // chosen below with margin for every ring of the source data, not just
-// the main landmass. The
-// result is plain GeoJSON in the exact same format as every other
-// country, so nothing downstream -- rendering, drag, rotation, search,
-// URL state -- needs to know this one feature's coordinates don't
-// correspond to its real position; confirmed directly, both in plain
-// lng/lat and projected through the app's actual Web Mercator, that it
-// renders as a recognisable, roughly circular disc with the Antarctic
-// Peninsula clearly visible, not a band.
+// the main landmass. The result is plain GeoJSON in the exact same format
+// as every other feature, so nothing downstream -- rendering, drag,
+// rotation, search, URL state -- needs to know this one feature's
+// coordinates don't correspond to its real position; confirmed directly,
+// both in plain lng/lat and projected through the app's actual Web
+// Mercator, that it renders as a recognisable, roughly circular disc with
+// the Antarctic Peninsula clearly visible, not a band.
+//
+// This rotated shape ends up in continents.geojson only, not
+// countries.geojson -- Antarctica has no government and isn't a country
+// in the sense every other entry here is, and now that continents exist
+// as their own kind, keeping it as a second, identically-shaped "country"
+// entry alongside the continent would just be a confusing duplicate with
+// nothing to usefully distinguish it.
+//
+// Continents (PLAN.md §6c) are dissolved from these per-country shapes
+// (before simplification, so adjacent borders are still exact, and before
+// Scotland/Wales are merged in, so their land isn't double-counted on top
+// of the United Kingdom's own shape) using `countries-list`'s ISO
+// alpha-2 -> continent mapping (Kosovo has no standard code to look up,
+// so it's a manual override, same as its name above). Fixed set of 7
+// (the standard model, per PLAN.md §3), Antarctica included via the
+// rotated shape above.
 //
 // Each source feature carries only an ISO 3166-1 alpha-3 code (e.g. "JPN")
 // and no name, so names are resolved here at build time via
@@ -75,22 +110,41 @@
 // accessibility goals already care about. `keep-shapes` stops it from
 // deleting a shape outright, which would otherwise undo the small-state
 // merge-in just above.
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import countries from 'i18n-iso-countries';
 import en from 'i18n-iso-countries/langs/en.json' with { type: 'json' };
 import countryLand10km from '@geo-maps/countries-land-10km/map.geo.json' with { type: 'json' };
 import countryLand1km from '@geo-maps/countries-land-1km/map.geo.json' with { type: 'json' };
+import countryLand100m from '@geo-maps/countries-land-100m/map.geo.json' with { type: 'json' };
 import worldAtlasCountries10m from 'world-atlas/countries-10m.json' with { type: 'json' };
 import { feature as topojsonFeature } from 'topojson-client';
 import mapshaper from 'mapshaper';
+import { countries as continentByAlpha2 } from 'countries-list';
 
 countries.registerLocale(en);
 
 // Not a standard ISO 3166-1 code (Kosovo has none allocated), but it's the
 // de facto code this dataset -- and most others -- use for it.
 const nameOverrides = { XKX: 'Kosovo' };
+
+// `countries-list`'s continent codes don't cover Kosovo either, for the
+// same reason -- same manual override approach as its name just above.
+const continentOverrides = { XKX: 'EU' };
+
+const CONTINENT_NAMES = {
+	AF: 'Africa',
+	AN: 'Antarctica',
+	AS: 'Asia',
+	EU: 'Europe',
+	NA: 'North America',
+	// "Australia/Oceania", not just "Oceania" -- matches the name PLAN.md
+	// §3/§6c settled on for this one, to flag that it bundles Australia in
+	// with the Pacific island nations rather than listing it separately.
+	OC: 'Australia/Oceania',
+	SA: 'South America'
+};
 
 // Where Antarctica's rotated shape (see the file-level comment) is
 // centred: an ordinary point, not a real pole, chosen empirically by
@@ -151,7 +205,6 @@ function rotatePolarShape(geometry, fakePole) {
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const outputDir = join(repoRoot, 'static', 'regions');
-const outputPath = join(outputDir, 'countries.geojson');
 
 function toFeature(sourceFeature) {
 	const id = sourceFeature.properties.A3;
@@ -167,18 +220,33 @@ function toFeature(sourceFeature) {
 	};
 }
 
-const features = countryLand10km.features.map(toFeature);
-const includedIds = new Set(features.map((feature) => feature.id));
+const sovereignFeatures = countryLand10km.features.map(toFeature);
+const includedIds = new Set(sovereignFeatures.map((feature) => feature.id));
 for (const sourceFeature of countryLand1km.features) {
 	if (!includedIds.has(sourceFeature.properties.A3)) {
-		features.push(toFeature(sourceFeature));
+		sovereignFeatures.push(toFeature(sourceFeature));
+		includedIds.add(sourceFeature.properties.A3);
+	}
+}
+// Final fallback tier (see the file-level comment): whatever's still
+// missing by now -- confirmed to be just Monaco and Vatican City, by
+// checking every ISO 3166-1 alpha-3 code this library knows, not only
+// those two by name -- gets pulled from -100m instead.
+for (const code of Object.keys(countries.getAlpha3Codes())) {
+	if (includedIds.has(code)) continue;
+	const sourceFeature = countryLand100m.features.find((f) => f.properties.A3 === code);
+	if (sourceFeature) {
+		sovereignFeatures.push(toFeature(sourceFeature));
+		includedIds.add(code);
 	}
 }
 
-// Antarctica swap-in (see the comment at the top of this file): find it in
-// world-atlas's topology by its ISO 3166-1 *numeric* code (world-atlas
-// doesn't carry alpha-3 codes), convert just that one country out of the
-// topology, and replace @geo-maps' crude version with it.
+// Antarctica (see the file-level comment) is pulled from world-atlas for
+// its coastline detail and rotated for continents.geojson, but -- unlike
+// every other entry here -- deliberately left out of countries.geojson
+// itself: find it in world-atlas's topology by its ISO 3166-1 *numeric*
+// code (world-atlas doesn't carry alpha-3 codes), and remove @geo-maps'
+// own (crude) Antarctica entry rather than keeping it alongside.
 const worldAtlasGeoJSON = topojsonFeature(
 	worldAtlasCountries10m,
 	worldAtlasCountries10m.objects.countries
@@ -189,25 +257,81 @@ const antarcticaFromNaturalEarth = worldAtlasGeoJSON.features.find(
 if (!antarcticaFromNaturalEarth) {
 	throw new Error('Antarctica (ISO numeric code 010) not found in world-atlas countries-10m');
 }
-const antarcticaIndex = features.findIndex((feature) => feature.id === 'ATA');
-if (antarcticaIndex === -1) {
-	throw new Error('Antarctica (ATA) not found in @geo-maps data to replace');
-}
-features[antarcticaIndex] = {
-	type: 'Feature',
-	id: 'ATA',
-	properties: { id: 'ATA', name: 'Antarctica', kind: 'country' },
-	geometry: rotatePolarShape(antarcticaFromNaturalEarth.geometry, ANTARCTICA_FAKE_POLE)
-};
-
-const countriesGeoJSON = { type: 'FeatureCollection', features };
-
-const simplifyOutput = await mapshaper.applyCommands(
-	'-i input.geojson -simplify 10% keep-shapes -o output.geojson',
-	{ 'input.geojson': JSON.stringify(countriesGeoJSON) }
+const antarcticaContinentGeometry = rotatePolarShape(
+	antarcticaFromNaturalEarth.geometry,
+	ANTARCTICA_FAKE_POLE
 );
-const simplified = JSON.parse(simplifyOutput['output.geojson']);
+const countryFeatures = sovereignFeatures.filter((feature) => feature.id !== 'ATA');
 
-mkdirSync(outputDir, { recursive: true });
-writeFileSync(outputPath, JSON.stringify(simplified));
-console.log(`Wrote ${outputPath} (${simplified.features.length} countries)`);
+// Continents (see the file-level comment), dissolved from the sovereign
+// countries alone -- before Scotland/Wales are merged in below, so their
+// land isn't double-counted on top of the United Kingdom's own shape.
+// Antarctica's continent code ('AN') is excluded here -- not just the
+// mainland itself, but also several small, real, far-flung sub-Antarctic
+// territories this dataset classifies under it (Bouvet Island, South
+// Georgia, the French Southern Territories, ...). Dissolving those in
+// at their real (unrotated) positions alongside the rotated mainland
+// would scatter them nowhere near it, undoing the whole point of the
+// rotation; left out here, the already-verified rotated shape above is
+// used as the entire continent on its own, same as it is for the country.
+const byContinent = new Map();
+for (const feature of countryFeatures) {
+	const alpha2 = countries.alpha3ToAlpha2(feature.id);
+	const continentCode = continentOverrides[feature.id] ?? continentByAlpha2[alpha2]?.continent;
+	if (!continentCode || continentCode === 'AN') continue; // not every code resolves; skip rather than guess
+	if (!byContinent.has(continentCode)) byContinent.set(continentCode, []);
+	byContinent.get(continentCode).push(feature);
+}
+
+const continentFeatures = [];
+for (const [code, membersOfContinent] of byContinent) {
+	const dissolveOutput = await mapshaper.applyCommands(
+		'-i input.geojson -dissolve -o output.geojson geojson-type=FeatureCollection',
+		{
+			'input.geojson': JSON.stringify({ type: 'FeatureCollection', features: membersOfContinent })
+		}
+	);
+	const dissolved = JSON.parse(dissolveOutput['output.geojson']);
+	continentFeatures.push({
+		type: 'Feature',
+		id: code,
+		properties: { id: code, name: CONTINENT_NAMES[code], kind: 'continent' },
+		geometry: dissolved.features[0].geometry
+	});
+}
+continentFeatures.push({
+	type: 'Feature',
+	id: 'AN',
+	properties: { id: 'AN', name: CONTINENT_NAMES.AN, kind: 'continent' },
+	geometry: antarcticaContinentGeometry
+});
+
+// Scotland and Wales (see the file-level comment) merge into
+// countries.geojson only, after the continent dissolve above.
+const ukNations = JSON.parse(
+	readFileSync(join(repoRoot, 'scripts', 'data', 'uk-nations.geojson'), 'utf8')
+);
+for (const feature of ukNations.features) {
+	countryFeatures.push({
+		type: 'Feature',
+		id: feature.properties.id,
+		properties: { ...feature.properties, kind: 'country' },
+		geometry: feature.geometry
+	});
+}
+
+async function simplifyAndWrite(features, fileName, label) {
+	const collection = { type: 'FeatureCollection', features };
+	const simplifyOutput = await mapshaper.applyCommands(
+		'-i input.geojson -simplify 10% keep-shapes -o output.geojson',
+		{ 'input.geojson': JSON.stringify(collection) }
+	);
+	const simplified = JSON.parse(simplifyOutput['output.geojson']);
+	mkdirSync(outputDir, { recursive: true });
+	const outputPath = join(outputDir, fileName);
+	writeFileSync(outputPath, JSON.stringify(simplified));
+	console.log(`Wrote ${outputPath} (${simplified.features.length} ${label})`);
+}
+
+await simplifyAndWrite(countryFeatures, 'countries.geojson', 'countries');
+await simplifyAndWrite(continentFeatures, 'continents.geojson', 'continents');

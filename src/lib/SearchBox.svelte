@@ -89,6 +89,9 @@
 						onclick={() => select(region)}
 					>
 						{region.properties.name}
+						{#if region.properties.kind === 'continent'}
+							<span class="kind">continent</span>
+						{/if}
 					</button>
 				</li>
 			{/each}
@@ -152,5 +155,15 @@
 	button.highlighted,
 	button:hover {
 		background: #eef2f7;
+	}
+
+	.kind {
+		margin-left: 0.4rem;
+		font-size: 0.75rem;
+		color: #888;
+		/* Only continents carry this label (country is the unlabelled
+		   default), to disambiguate the rare name clash -- "Australia" the
+		   country vs. "Australia/Oceania" the continent -- without adding
+		   visual noise to every other result. */
 	}
 </style>
