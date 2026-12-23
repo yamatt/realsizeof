@@ -27,11 +27,13 @@ No ads, no trackers, no analytics, no account, no backend. Everything ships as s
 7. Works on both desktop (mouse) and mobile/tablet (touch).
 8. **Shareable URL**: the current state (which regions are placed, their colours, and where they've been dragged to) is reflected in the page URL, so copying/sending the link reproduces the same view for someone else. No account, no server-side storage — it's pure client-side state encoded into the URL (query string or hash).
 
-**Decided (search):** one unified search box across all region kinds, with tabs (or an equivalent filter control) to narrow results to a specific kind — country, continent, sea, ocean, or lake — rather than either a single undifferentiated list or fully separate search boxes per kind. Drag/scale mechanics themselves stay identical across kinds; only the search/browse UI distinguishes them.
+**Decided (search):** one unified search box across all region kinds, with tabs (or an equivalent filter control) to narrow results to a specific kind — country, continent, sea, ocean, or lake — rather than either a single undifferentiated list or fully separate search boxes per kind.
+
+**Decided (scaling):** a sea/ocean/lake/continent uses exactly the same drag/scale-correction mechanics as a country (§4) — no special-casing by kind. Only the search/browse UI (above) distinguishes region kinds; placement and dragging treat every region the same way.
 
 **Note on continents:** "how many continents are there" is a genuinely contentious question (5/6/7-continent models disagree on Europe/Asia as one or two, and on whether the Americas are one or two). We're sidestepping the argument rather than taking a side: support all continents from the standard 7-continent model (Africa, Antarctica, Asia, Australia/Oceania, Europe, North America, South America) and leave the model debate alone rather than offering alternate groupings in v1.
 
-**Open question (URL state):** what exactly goes in the URL — region ids + current lat/lng (and maybe rotation, if we ever add that) is the minimum; do we also encode assigned colours (so a reloaded/shared link looks identical, not just same positions with new random colours) and map viewport (center/zoom)? Needs to stay compact and human-unreadable-but-not-alarming (a long opaque-ish string is fine; this is also the first feature that's an *exception* to "no state at all" in the privacy posture, so it's worth being explicit that it's all client-side/in the URL itself, never sent anywhere).
+**Decided (URL state):** encode all of it — region ids + position, assigned colours, and map viewport (center/zoom) — so a shared link reproduces the view exactly, not just equivalently (same positions but re-randomized colours, say). Stays compact-but-opaque (a long encoded string is fine); this is also the one deliberate exception to "no persisted state at all" in the privacy posture, and it's entirely client-side/in the link itself, never sent anywhere (§8).
 
 ### Likely v1.1+ (not blocking first release)
 - Toggle for projection (Mercator vs. an equal-area option) to show *why* the distortion happens.
@@ -82,7 +84,7 @@ This needs more thought than it first looks like, because we now have (at least)
 ### 6c. Continents
 - No separate shape dataset needed: Natural Earth's country polygons already carry a `CONTINENT` attribute, so a continent shape can be derived at build time by dissolving/unioning all countries that share a continent value into one multipolygon. Same source as §6a, just aggregated differently — no new license or convention to deal with.
 - Fixed list of 7 (see the continents note in §3) rather than a searchable long tail, so this is also simpler on the search/UI side than countries or seas.
-- **Open question:** does Antarctica make sense in this comparison tool at all (it's enormous and sparsely differentiated on most world projections) — probably still worth including for completeness/consistency, but worth a sanity check once it's actually on screen.
+- **Decided:** include Antarctica as a placeable continent, same as the other six — no special-casing.
 
 ### 6d. Common pipeline
 - Pre-process whichever source shapefiles into a single simplified GeoJSON/TopoJSON bundle at build time (not shipped raw) — simplify geometry for file size and drag performance, keep enough detail to be recognisable.
@@ -90,7 +92,7 @@ This needs more thought than it first looks like, because we now have (at least)
 
 ## 7. Tech stack (proposal)
 
-- **Svelte, where it makes sense** — via Vite (plain Svelte + Vite, static build; SvelteKit only if we end up wanting its routing/adapter conveniences, with the static adapter for GitHub Pages). "Where it makes sense" means: the app shell, search box, result list, placed-region list/legend, and other ordinary DOM UI are a natural fit for Svelte components and reactive state. The map surface and the drag/scale-correction loop are performance-sensitive, frame-by-frame canvas/SVG work with little benefit from a component-reactivity model — likely a thin Svelte wrapper around an otherwise framework-agnostic plain-TS map/render module, so that core logic stays unit-testable and swappable independent of the UI layer.
+- **SvelteKit, with the static adapter (`@sveltejs/adapter-static`)**, prerendered to plain files for GitHub Pages — used where it makes sense. "Where it makes sense" means: the app shell, search box/tabs, result list, placed-region list/legend, and other ordinary DOM UI are a natural fit for Svelte components and reactive state. The map surface and the drag/scale-correction loop are performance-sensitive, frame-by-frame canvas/SVG work with little benefit from a component-reactivity model — likely a thin Svelte wrapper around an otherwise framework-agnostic plain-TS map/render module, so that core logic stays unit-testable and swappable independent of the UI layer. Single-page app (no real routing needed for v1), so SvelteKit's value here is mainly its static-adapter build/output conventions rather than its router.
 - Mapping: Leaflet + `protomaps-leaflet` for the self-hosted OSM-derived PMTiles basemap (§5), wrapped in a thin Svelte component per the point above.
 - No build-time or runtime analytics, no CDNs beyond the fonts we choose to self-host.
 - GitHub Actions workflow: build → deploy to `gh-pages` branch / GitHub Pages, on push to main.
@@ -122,16 +124,14 @@ This needs more thought than it first looks like, because we now have (at least)
 1. **Country data source & resolution**: Natural Earth 1:50m vs 1:110m (file size/performance vs. detail), and how to handle disputed territories/micro-states.
 2. **Seas/oceans/lakes data source**: confirm marineregions.org IHO Sea Areas for seas, and whether Natural Earth's ocean/lake layers suffice or a dedicated lakes dataset (e.g. HydroLAKES) is needed. (§6b)
 3. Multiple simultaneous regions on screen — any limit? Any UI for listing/managing what's currently placed (besides clicking each one)?
-4. **URL state encoding**: exactly what's encoded (region ids + position, vs. also colour and map viewport), and how compact/readable it should be. (§3.8)
-5. **Svelte scope**: plain Svelte + Vite, or SvelteKit with the static adapter? Leaning toward plain Svelte + Vite for a site this size unless we find a concrete reason to want SvelteKit's routing. (§7)
-6. Include Antarctica as a placeable continent, or leave it out as a special case? (§6c)
-7. License for the project itself (repo currently has a LICENSE file — worth confirming it says what we want, e.g. MIT, and that it's compatible with the Natural Earth / marineregions.org data licenses for redistribution).
+4. License for the project itself (repo currently has a LICENSE file — worth confirming it says what we want, e.g. MIT, and that it's compatible with the Natural Earth / marineregions.org data licenses for redistribution).
+5. **Naming**: leaning away from keeping "truesizeof" as the final public-facing name (per feedback — it's probably too close to the original), but no replacement name has been chosen yet. Repo/branch names stay as-is for now; this only affects what the shipped site calls itself. Needs a decision once a good name turns up.
 
-**Decided since this list was last reviewed:** map base layer & rendering tech (§4/§5 — Leaflet + self-built OSM PMTiles via `protomaps-leaflet`); search UI (§3 — one unified search box, with tabs/filters to narrow by region kind); naming — "truesizeof" stays as the public-facing name, no rebrand/distinct-identity needed.
+**Decided since this list was last reviewed:** map base layer & rendering tech (§4/§5 — Leaflet + self-built OSM PMTiles via `protomaps-leaflet`); search UI (§3 — one unified search box, with tabs/filters to narrow by region kind); scaling (§3 — identical drag/scale mechanics across all region kinds); URL state (§3 — encodes region ids/position, colours, and viewport); app framework (§7 — SvelteKit with the static adapter); Antarctica (§6c — included as a placeable continent).
 
 ## 12. Rough milestones
 
-1. **Scaffold**: Svelte + Vite project, GitHub Pages deploy workflow, empty full-viewport map rendering with chosen base layer.
+1. **Scaffold**: SvelteKit project (static adapter), GitHub Pages deploy workflow, empty full-viewport map rendering with chosen base layer.
 2. **Static region layer**: country GeoJSON bundle built/pipelined in first (continents, derived from the same data, can follow quickly; seas/oceans/lakes come later once §6b is settled), one hardcoded country rendered on the map.
 3. **Search**: search box wired to the region list, selecting one places it in a random colour at its true location.
 4. **Drag + correction**: implement and verify the latitude scale-correction math; drag one region around and confirm it matches thetruesize.com's behaviour on known comparisons.
