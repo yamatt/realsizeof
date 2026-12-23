@@ -74,6 +74,68 @@
 		};
 	}
 
+	// A region's lng/lat bounding box. Doesn't special-case geometry that
+	// crosses the antimeridian (e.g. Fiji, Russia's Chukotka) -- like the
+	// Monaco/Vatican and disputed-territory gaps already noted in PLAN.md
+	// §6a, a known, accepted limitation rather than a silent one: such a
+	// region's computed box spans almost the whole globe, so it reads as
+	// "already visible" more often than it should, rather than panning
+	// somewhere wrong.
+	type NestedPosition = GeoJSON.Position | NestedPosition[];
+
+	function regionBounds(
+		region: Placement['region']
+	): [[number, number], [number, number]] | undefined {
+		// All region data so far is Polygon/MultiPolygon (scripts/build-regions.mjs);
+		// a GeometryCollection has no single coordinates tree to walk.
+		if (region.geometry.type === 'GeometryCollection') return undefined;
+
+		let minLng = Infinity;
+		let minLat = Infinity;
+		let maxLng = -Infinity;
+		let maxLat = -Infinity;
+		function visit(coordinates: NestedPosition): void {
+			if (typeof coordinates[0] === 'number') {
+				const [lng, lat] = coordinates as GeoJSON.Position;
+				if (lng < minLng) minLng = lng;
+				if (lng > maxLng) maxLng = lng;
+				if (lat < minLat) minLat = lat;
+				if (lat > maxLat) maxLat = lat;
+			} else {
+				for (const part of coordinates as NestedPosition[]) visit(part);
+			}
+		}
+		visit(region.geometry.coordinates);
+		if (!isFinite(minLng)) return undefined;
+		return [
+			[minLng, minLat],
+			[maxLng, maxLat]
+		];
+	}
+
+	// Newly-placed regions outside the current view are panned/zoomed into
+	// view; previously-placed ones already on screen (or already checked)
+	// are left where the user put the camera.
+	let seenPlacementIds = new Set<string>();
+
+	function ensureVisible(region: Placement['region']) {
+		if (!map) return;
+		const bounds = regionBounds(region);
+		if (!bounds) return;
+		const [[minLng, minLat], [maxLng, maxLat]] = bounds;
+		const view = map.getBounds();
+		const isVisible =
+			maxLng >= view.getWest() &&
+			minLng <= view.getEast() &&
+			maxLat >= view.getSouth() &&
+			minLat <= view.getNorth();
+		if (isVisible) return;
+		// Capped at the current zoom so a small region doesn't also zoom in
+		// tight -- only zooms out, from fitBounds's own fit, if the region
+		// needs more space than the current view already has.
+		map.fitBounds(bounds, { padding: 60, maxZoom: map.getZoom(), duration: 800 });
+	}
+
 	$effect(() => {
 		if (!mapReady || !map) return;
 		const data = toFeatureCollection(placements);
@@ -190,6 +252,13 @@
 				map!.getCanvas().style.cursor = placedRegionAt(event.point) ? 'pointer' : '';
 			});
 		}
+
+		for (const placement of placements) {
+			if (!seenPlacementIds.has(placement.id)) {
+				ensureVisible(placement.region);
+			}
+		}
+		seenPlacementIds = new Set(placements.map((placement) => placement.id));
 	});
 
 	onMount(() => {
