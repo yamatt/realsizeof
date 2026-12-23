@@ -683,6 +683,14 @@
 			attributionControl: false
 		});
 
+		// North stays up: the map's own bearing never rotates, from any input
+		// (two-finger twist, right-click/ctrl-drag, or keyboard). This is
+		// separate from -- and doesn't affect -- rotating a placed *region*
+		// in place, which is our own gesture handling below, not the map's.
+		map.dragRotate.disable();
+		map.touchZoomRotate.disableRotation();
+		map.keyboard.disableRotation();
+
 		map.on('load', () => {
 			mapReady = true;
 		});
