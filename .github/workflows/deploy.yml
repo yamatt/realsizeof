@@ -3,6 +3,9 @@ name: Build and deploy
 on:
   push:
     branches: [main]
+  workflow_run:
+    workflows: ['Update map data']
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -17,6 +20,13 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # A push made with the default GITHUB_TOKEN (as the data-refresh
+    # workflow's commit is) doesn't trigger other workflows' `push` events --
+    # a deliberate GitHub Actions anti-recursion rule -- so that workflow's
+    # own commits silently never reached this one without this `workflow_run`
+    # trigger. Guarded to only actually build when the triggering run
+    # succeeded, so a failed data refresh doesn't redeploy for no reason.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     steps:
       - uses: actions/checkout@v7
 
