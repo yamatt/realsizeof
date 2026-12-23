@@ -8,6 +8,8 @@ Let a user pick a region — a country, a continent, or a sea, ocean, or large l
 
 No ads, no trackers, no analytics, no account, no backend. Everything ships as static files.
 
+**Performance is a core requirement, not a nice-to-have.** Dragging is the whole interaction — if it stutters, the site fails at its one job. Framerate during drag should win over fidelity/features whenever they're in tension (e.g. simpler geometry over maximally-detailed geometry, a faster rendering path over a visually fancier one). See §4 for what this means concretely.
+
 ## 2. Non-goals (for now)
 
 - Not trying to clone every feature of thetruesize.com (saved comparisons, embeds, etc.) — just the core compare-by-dragging experience.
@@ -50,6 +52,13 @@ This is the whole point of the site, so it's worth being explicit about the mech
 - The trick: when a country shape is drawn at its *true* (original) location, render it at native map scale. When it's dragged to a *new* latitude, scale the shape's geometry by the ratio of scale factors between the original latitude and the new latitude (`cos(originalLat) / cos(newLat)`, roughly — needs the exact Mercator derivation, not just a naive cosine, to be accurate), centered on the drag point. That correction is what makes a country "shrink" as you drag it toward the poles and "grow" as you drag it toward the equator, cancelling out Mercator's distortion so relative sizes stay visually true no matter where on the map two shapes sit.
 - This means we're not really "moving" GeoJSON and reprojecting from scratch each time (expensive, and raw equal-area reprojection of a dragged shape doesn't actually look like a sensible "I moved this here" — it would deform in ways that look wrong). We're taking the *already-projected* screen geometry and applying a scale correction as a function of latitude. That matches what thetruesize.com actually does.
 - Implementation detail to pin down: do we scale around the shape's centroid, or around the cursor/touch point? (thetruesize.com scales around the shape's own center as it's dragged — worth confirming by testing against the original before committing.)
+
+**Performance decisions, now that framerate is a stated priority:**
+- Render placed-region overlays with Leaflet's **Canvas renderer** (`L.canvas()`), not its default SVG renderer. SVG means a live DOM element per vertex/path that the browser has to restyle on every drag frame; Canvas redraws as pixels and scales far better once more than one or two regions (especially large/detailed ones) are on screen at once.
+- Drive the drag loop off `requestAnimationFrame`, not directly off every `pointermove` event — coalesce move events to one geometry update per frame so we're never doing more scale-correction math than the screen can actually show.
+- Precompute/cache each region's base (undragged) projected geometry once, not on every frame — the per-frame work should be just the scale-correction multiply, not a full re-projection.
+- This also feeds back into the country-data-resolution open question (§11 #1): lean toward the coarser/lighter Natural Earth resolution (or aggressive simplification of the finer one) unless a specific region looks obviously wrong at low detail, since fewer vertices to transform every frame is a direct framerate win — detail loses to speed when they trade off, per the §1 priority.
+- Worth an early, rough perf spike (drag a couple of large/complex countries like Russia or Canada around, with several other regions also placed) before committing further UI work, so we find out early if Leaflet+Canvas actually hits a good framerate or if we need to go further (e.g. a bespoke Canvas/WebGL renderer bypassing Leaflet's overlay system entirely for the draggable regions, keeping Leaflet only for the basemap).
 
 **Decided:** Leaflet (§5) — it's what thetruesize.com itself uses, it's battle-tested for exactly this (tiles/zoom/pan/overlays), and it's a library you already know and like. See §5 for how it gets its tiles without compromising the privacy stance.
 
@@ -118,6 +127,7 @@ This needs more thought than it first looks like, because we now have (at least)
 - Unit tests for the core scale-correction math (this is the one piece of logic that must be *right*, independent of UI).
 - Visual/manual check against thetruesize.com for a couple of known comparisons (Greenland vs Africa, Japan vs UK-Spain) as a sanity check that our correction matches reality.
 - Basic end-to-end smoke test (search → place → drag) via Playwright, if we want CI confidence beyond unit tests.
+- **Framerate check** (per the §1 priority): manually profile dragging with several large/detailed regions placed at once (e.g. Russia, Canada, a couple of oceans) using the browser's performance panel, and treat a janky drag as a bug to fix, not a known limitation to note and move past.
 
 ## 11. Open questions to discuss
 
