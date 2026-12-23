@@ -1,5 +1,5 @@
 {
-	"name": "truesizeof",
+	"name": "realsizeof",
 	"version": "0.0.1",
 	"private": true,
 	"type": "module",
@@ -26,6 +26,7 @@
 		"@babel/eslint-parser": "^8.1.8",
 		"@eslint/js": "^10.0.1",
 		"@geo-maps/countries-land-10km": "^0.6.0",
+		"@geo-maps/countries-land-1km": "^0.6.0",
 		"@geo-maps/earth-lands-1km": "^0.6.0",
 		"@sveltejs/adapter-static": "^4.0.1",
 		"@sveltejs/kit": "^3.2.0",

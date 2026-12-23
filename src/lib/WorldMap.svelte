@@ -12,14 +12,22 @@
 	import { asset } from '$app/paths';
 	import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 	import 'maplibre-gl/dist/maplibre-gl.css';
-	import type { RegionFeature } from './regions';
+	import type { Placement } from './regions';
 
 	setWorkerUrl(maplibreWorkerUrl);
+
+	let {
+		placements,
+		onRemove
+	}: {
+		placements: Placement[];
+		onRemove: (id: string) => void;
+	} = $props();
 
 	let container: HTMLDivElement;
 	let map: Map | undefined;
 	let protocol: Protocol | undefined;
-	let pendingPlacement: { region: RegionFeature; color: string } | undefined;
+	let mapReady = $state(false);
 
 	// Self-built, self-hosted basemap (PLAN.md §5): a single static PMTiles
 	// file containing a low-zoom (0-4) land layer derived from OSM data via
@@ -49,34 +57,140 @@
 		]
 	};
 
-	// Places (replacing any previously placed region -- showing several at
-	// once is milestone 6's job) a region's true shape, in the given colour,
-	// at its true location. Safe to call before the map has finished loading;
-	// the placement is applied as soon as it has.
-	export function placeRegion(region: RegionFeature, color: string) {
-		if (!map?.loaded()) {
-			pendingPlacement = { region, color };
-			return;
-		}
-		applyPlacement(region, color);
+	// One feature per placement, each carrying its placement id and colour so
+	// a single source/layer pair can render all of them at once, each in its
+	// own colour, via a data-driven paint expression.
+	function toFeatureCollection(placements: Placement[]): GeoJSON.FeatureCollection {
+		return {
+			type: 'FeatureCollection',
+			features: placements.map((placement) => ({
+				...placement.region,
+				properties: {
+					...placement.region.properties,
+					placementId: placement.id,
+					color: placement.color
+				}
+			}))
+		};
 	}
 
-	function applyPlacement(region: RegionFeature, color: string) {
-		if (!map) return;
+	$effect(() => {
+		if (!mapReady || !map) return;
+		const data = toFeatureCollection(placements);
 		const source = map.getSource('placed-regions') as GeoJSONSource | undefined;
 		if (source) {
-			source.setData(region);
+			source.setData(data);
 		} else {
-			map.addSource('placed-regions', { type: 'geojson', data: region });
+			map.addSource('placed-regions', { type: 'geojson', data });
 			map.addLayer({
 				id: 'placed-regions',
 				type: 'fill',
 				source: 'placed-regions',
-				paint: { 'fill-color': color, 'fill-opacity': 0.85 }
+				paint: { 'fill-color': ['get', 'color'], 'fill-opacity': 0.85 }
+			});
+			// Double-click, not a single click: a single click on a placed
+			// region is reserved for starting a drag (PLAN.md §3.3/milestone 5).
+			//
+			// Hit-tests a small box around the click, not the exact point: an
+			// exact-pixel queryRenderedFeatures() point query can miss a fill
+			// it's visibly inside (confirmed directly -- same point, same
+			// render, a 1px query misses while a ~20px box around it hits),
+			// and even where it doesn't, a bare point is a poor target for a
+			// thin or small country's shape on a touch screen.
+			//
+			// When the box catches fragments of more than one placed region
+			// (two placed close together, or near a border), picks whichever
+			// one covers the most of the box -- sampled by testing a small
+			// grid of points against each candidate's actual shape, in lng/lat
+			// (queryRenderedFeatures's geometry is WGS84, not screen pixels,
+			// so a feature's own coordinates can't be compared by on-screen
+			// area directly: at world scale a tiny on-screen sliver of a huge
+			// country would otherwise always beat a small country shown at
+			// full size). Grid-sampling the box and testing membership in
+			// lng/lat avoids needing real polygon-clipping math.
+			const hitTolerancePx = 8;
+			const sampleGridSize = 5;
+			function placedRegionAt(point: { x: number; y: number }) {
+				const box: [[number, number], [number, number]] = [
+					[point.x - hitTolerancePx, point.y - hitTolerancePx],
+					[point.x + hitTolerancePx, point.y + hitTolerancePx]
+				];
+				const hits = map!.queryRenderedFeatures(box, { layers: ['placed-regions'] });
+				if (hits.length === 0) return undefined;
+				if (hits.length === 1) return hits[0].properties?.placementId;
+
+				const votesByPlacementId: Record<string, number> = {};
+				for (let row = 0; row < sampleGridSize; row++) {
+					for (let col = 0; col < sampleGridSize; col++) {
+						const sample = map!.unproject([
+							point.x - hitTolerancePx + (col / (sampleGridSize - 1)) * hitTolerancePx * 2,
+							point.y - hitTolerancePx + (row / (sampleGridSize - 1)) * hitTolerancePx * 2
+						]);
+						for (const hit of hits) {
+							const id = hit.properties?.placementId;
+							if (typeof id === 'string' && pointInFeature([sample.lng, sample.lat], hit)) {
+								votesByPlacementId[id] = (votesByPlacementId[id] ?? 0) + 1;
+							}
+						}
+					}
+				}
+				let winner: string | undefined;
+				let winnerVotes = 0;
+				for (const [id, votes] of Object.entries(votesByPlacementId)) {
+					if (votes > winnerVotes) {
+						winner = id;
+						winnerVotes = votes;
+					}
+				}
+				return winner ?? hits[0].properties?.placementId;
+			}
+
+			function pointInFeature(point: [number, number], feature: GeoJSON.Feature): boolean {
+				const geometry = feature.geometry;
+				const polygons =
+					geometry.type === 'Polygon'
+						? [geometry.coordinates]
+						: geometry.type === 'MultiPolygon'
+							? geometry.coordinates
+							: [];
+				return polygons.some((rings) => pointInPolygonRings(point, rings));
+			}
+
+			// Even-odd rule across all rings: inside the outer ring and not
+			// inside any hole.
+			function pointInPolygonRings(point: [number, number], rings: number[][][]): boolean {
+				let inside = false;
+				for (const ring of rings) {
+					if (pointInRing(point, ring)) inside = !inside;
+				}
+				return inside;
+			}
+
+			// Standard ray-casting point-in-polygon test.
+			function pointInRing(point: [number, number], ring: number[][]): boolean {
+				const [x, y] = point;
+				let inside = false;
+				for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+					const [xi, yi] = ring[i];
+					const [xj, yj] = ring[j];
+					const intersects = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+					if (intersects) inside = !inside;
+				}
+				return inside;
+			}
+
+			map.on('dblclick', (event) => {
+				const placementId = placedRegionAt(event.point);
+				if (typeof placementId === 'string') {
+					event.preventDefault(); // don't also zoom in, MapLibre's default dblclick behaviour
+					onRemove(placementId);
+				}
+			});
+			map.on('mousemove', (event) => {
+				map!.getCanvas().style.cursor = placedRegionAt(event.point) ? 'pointer' : '';
 			});
 		}
-		map.setPaintProperty('placed-regions', 'fill-color', color);
-	}
+	});
 
 	onMount(() => {
 		protocol = new Protocol();
@@ -91,10 +205,7 @@
 		});
 
 		map.on('load', () => {
-			if (pendingPlacement) {
-				applyPlacement(pendingPlacement.region, pendingPlacement.color);
-				pendingPlacement = undefined;
-			}
+			mapReady = true;
 		});
 	});
 

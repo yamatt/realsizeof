@@ -14,7 +14,7 @@ export default defineConfig({
 				fallback: '404.html'
 			}),
 			paths: {
-				// GitHub Pages serves this project from /truesizeof/, not the domain root,
+				// GitHub Pages serves this project from /realsizeof/, not the domain root,
 				// unless a custom domain is configured. Set BASE_PATH in the deploy workflow.
 				base: (process.env.BASE_PATH as '' | `/${string}` | undefined) ?? ''
 			}

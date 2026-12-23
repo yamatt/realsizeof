@@ -2,20 +2,27 @@
 	import { onMount } from 'svelte';
 	import WorldMap from '#lib/WorldMap.svelte';
 	import SearchBox from '#lib/SearchBox.svelte';
-	import { loadCountries, type RegionFeature } from '#lib/regions.js';
+	import RegionList from '#lib/RegionList.svelte';
+	import { loadCountries, type RegionFeature, type Placement } from '#lib/regions.js';
 	import { randomColor } from '#lib/palette.js';
 
 	let regions = $state<RegionFeature[]>([]);
-	let worldMap: ReturnType<typeof WorldMap> | undefined;
+	let placements = $state<Placement[]>([]);
 
 	onMount(async () => {
 		regions = await loadCountries();
 	});
 
 	function handleSelect(region: RegionFeature) {
-		worldMap?.placeRegion(region, randomColor());
+		if (placements.some((placement) => placement.id === region.properties.id)) return;
+		placements = [...placements, { id: region.properties.id, region, color: randomColor() }];
+	}
+
+	function handleRemove(id: string) {
+		placements = placements.filter((placement) => placement.id !== id);
 	}
 </script>
 
-<WorldMap bind:this={worldMap} />
+<WorldMap {placements} onRemove={handleRemove} />
 <SearchBox {regions} onSelect={handleSelect} />
+<RegionList {placements} onRemove={handleRemove} />

@@ -1,4 +1,4 @@
-# truesizeof
+# realsizeof
 
 A static, ad-free, privacy-respecting version of [thetruesize.com](https://thetruesize.com) — pick a country, continent, sea, ocean, or lake, and drag it around the map to see its true relative size, free of map-projection distortion.
 

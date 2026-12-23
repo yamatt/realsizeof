@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { RegionFeature } from './regions';
+	import { countryAliases } from './countryAliases';
 
 	let {
 		regions,
@@ -13,11 +14,26 @@
 	let highlightedIndex = $state(0);
 	let inputEl: HTMLInputElement | undefined;
 
+	// Strips diacritics (so "Sao Tome" finds "São Tomé") before matching.
+	// Doesn't help with a name that differs by more than accents (Turkey vs.
+	// Türkiye) -- that's what countryAliases is for.
+	function normalize(text: string): string {
+		return text
+			.normalize('NFD')
+			.replace(/[\u0300-\u036f]/g, '')
+			.toLowerCase();
+	}
+
 	const results = $derived.by(() => {
-		const trimmed = query.trim().toLowerCase();
+		const trimmed = normalize(query.trim());
 		if (!trimmed) return [];
 		return regions
-			.filter((region) => region.properties.name.toLowerCase().includes(trimmed))
+			.filter((region) => {
+				const aliases = countryAliases[region.properties.id] ?? [];
+				return [region.properties.name, ...aliases].some((name) =>
+					normalize(name).includes(trimmed)
+				);
+			})
 			.slice(0, 8);
 	});
 

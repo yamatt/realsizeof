@@ -145,11 +145,11 @@ This needs more thought than it first looks like, because we now have (at least)
 
 ## 11. Open questions to discuss
 
-1. **Country data source & resolution**: Natural Earth 1:50m vs 1:110m (file size/performance vs. detail), and how to handle disputed territories/micro-states.
+1. **Country data source & resolution**: ✅ decided (§6a) -- `@geo-maps/countries-land-10km`, merged with the handful of small states/territories only the finer `-1km` variant carries. Disputed territories/micro-states remain an accepted, unsolved gap; Monaco and Vatican City are missing from this entire data family at every resolution and would need a different source entirely.
 2. **Seas/oceans/lakes data source**: confirm marineregions.org IHO Sea Areas for seas, and whether Natural Earth's ocean/lake layers suffice or a dedicated lakes dataset (e.g. HydroLAKES) is needed. (§6b)
-3. Multiple simultaneous regions on screen — any limit? Any UI for listing/managing what's currently placed (besides clicking each one)?
+3. **Multiple regions**: ✅ no limit imposed; a collapsible list (hidden entirely at one region, shown with a count/expand toggle at two or more) shows every placed region with a colour swatch and a remove button, so removal doesn't need a mouse-precise hit on the map. On the map itself, double-click removes a placed region (not single-click, which milestone 5 needs free for starting a drag).
 4. License for the project itself (repo currently has a LICENSE file — worth confirming it says what we want, e.g. MIT, and that it's compatible with the Natural Earth / marineregions.org data licenses for redistribution).
-5. **Naming**: leaning away from keeping "truesizeof" as the final public-facing name (per feedback — it's probably too close to the original), but no replacement name has been chosen yet. Repo/branch names stay as-is for now; this only affects what the shipped site calls itself. Needs a decision once a good name turns up.
+5. **Naming**: ✅ decided -- "realsizeof". The repo was renamed to match (`yamatt/realsizeof`); `package.json`'s name, the deploy workflow's `BASE_PATH`, and the README were all updated to the new slug.
 
 **Decided since this list was last reviewed:** map base layer & rendering tech (§4/§5 — MapLibre GL JS + self-built OSM PMTiles, chosen over Leaflet for framerate); search UI (§3 — one unified search box, with tabs/filters to narrow by region kind); scaling (§3 — identical drag/scale mechanics across all region kinds); URL state (§3 — encodes region ids/position, colours, and viewport); app framework (§7 — SvelteKit with the static adapter); Antarctica (§6c — included as a placeable continent); CI/publishing (§13 — monthly scheduled data-refresh workflow alongside the regular build/deploy workflow).
 
@@ -158,9 +158,9 @@ This needs more thought than it first looks like, because we now have (at least)
 1. **Scaffold**: SvelteKit project (static adapter), GitHub Pages deploy workflow, empty full-viewport map rendering with chosen base layer. ✅
 2. **Basemap**: real self-built land/ocean PMTiles backdrop (§5), rendered in MapLibre. ✅
 3. **Static region layer**: ✅ country GeoJSON bundle built/pipelined (§6a), one hardcoded country (Japan) rendered on the map as a proof of the data/rendering path. Continents (derived from the same data, §6c) and seas/oceans/lakes (§6b) still to come.
-4. **Search**: ✅ search box wired to the region list (substring match, keyboard arrow/enter navigation + click, curated-palette random colour per placement). Only countries exist to search yet; continents/seas/oceans/lakes join once §6b/§6c are done. Placing a new region currently replaces the last one -- several at once is milestone 6's job.
+4. **Search**: ✅ search box wired to the region list (substring match, diacritic-insensitive, plus a small alias list for names that differ more than accents -- "Turkey" finding "Türkiye", "Ivory Coast" finding "Cote d'Ivoire", and the like; keyboard arrow/enter navigation + click; curated-palette random colour per placement). Only countries exist to search yet; continents/seas/oceans/lakes join once §6b/§6c are done.
 5. **Drag + correction**: implement and verify the latitude scale-correction math; drag one region around and confirm it matches thetruesize.com's behaviour on known comparisons.
-6. **Multiple regions**: support placing/dragging several at once (any mix of kinds), remove/reset.
+6. **Multiple regions**: ✅ placing several at once (any mix of kinds), each removable, done ahead of schedule alongside milestone 4 (see §11 item 3). Dragging them is still milestone 5's job.
 7. **URL state**: encode/decode placed regions + positions to/from the URL so a link reproduces the view.
 8. **Continents**: derive the 7 continent shapes from the country dataset and wire into search/placement.
 9. **Seas/oceans/lakes**: integrate the second data source once §6b is resolved, extend search/placement to cover it.
