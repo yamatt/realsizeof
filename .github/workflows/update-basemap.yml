@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: write
-  pull-requests: write
 
 jobs:
   update-basemap:
@@ -38,20 +37,14 @@ jobs:
 
       - run: npm run build:basemap
 
-      - name: Open a pull request if the basemap changed
-        uses: peter-evans/create-pull-request@v8
-        with:
-          commit-message: 'Refresh basemap.pmtiles from latest map data'
-          title: 'Monthly basemap data refresh'
-          body: >
-            Automated monthly regeneration of `static/basemap.pmtiles` from
-            `@geo-maps/earth-lands-1km` (see `npm run build:basemap`,
-            `scripts/build-basemap.mjs`, PLAN.md §5/§13).
-
-
-            Please preview before merging: a previous regeneration pulled in
-            a real rendering defect from the upstream map data that only
-            showed up on visual inspection, not in CI.
-          branch: automated/basemap-refresh
-          add-paths: static/basemap.pmtiles
-          labels: automated
+      - name: Commit and push the basemap if it changed
+        run: |
+          if git diff --quiet -- static/basemap.pmtiles; then
+            echo "No change to static/basemap.pmtiles; nothing to commit."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add static/basemap.pmtiles
+          git commit -m 'Refresh basemap.pmtiles from latest map data'
+          git push
