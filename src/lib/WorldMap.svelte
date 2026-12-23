@@ -5,18 +5,21 @@
 		addProtocol,
 		removeProtocol,
 		setWorkerUrl,
+		type GeoJSONSource,
 		type StyleSpecification
 	} from 'maplibre-gl';
 	import { Protocol } from 'pmtiles';
 	import { asset } from '$app/paths';
 	import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 	import 'maplibre-gl/dist/maplibre-gl.css';
+	import type { RegionFeature } from './regions';
 
 	setWorkerUrl(maplibreWorkerUrl);
 
 	let container: HTMLDivElement;
 	let map: Map | undefined;
 	let protocol: Protocol | undefined;
+	let pendingPlacement: { region: RegionFeature; color: string } | undefined;
 
 	// Self-built, self-hosted basemap (PLAN.md §5): a single static PMTiles
 	// file containing a low-zoom (0-4) land layer derived from OSM data via
@@ -46,13 +49,34 @@
 		]
 	};
 
-	// Milestone 3 proof-of-path: one hardcoded placed region, to confirm the
-	// country-shape data (PLAN.md §6a, built by scripts/build-regions.mjs)
-	// renders correctly end to end before search (milestone 4) or dragging
-	// (milestone 5) are built on top of it. The colour is a placeholder --
-	// picking one at random per placement is milestone 4's job.
-	const placeholderRegionId = 'JPN';
-	const placeholderRegionColor = '#e07a5f';
+	// Places (replacing any previously placed region -- showing several at
+	// once is milestone 6's job) a region's true shape, in the given colour,
+	// at its true location. Safe to call before the map has finished loading;
+	// the placement is applied as soon as it has.
+	export function placeRegion(region: RegionFeature, color: string) {
+		if (!map?.loaded()) {
+			pendingPlacement = { region, color };
+			return;
+		}
+		applyPlacement(region, color);
+	}
+
+	function applyPlacement(region: RegionFeature, color: string) {
+		if (!map) return;
+		const source = map.getSource('placed-regions') as GeoJSONSource | undefined;
+		if (source) {
+			source.setData(region);
+		} else {
+			map.addSource('placed-regions', { type: 'geojson', data: region });
+			map.addLayer({
+				id: 'placed-regions',
+				type: 'fill',
+				source: 'placed-regions',
+				paint: { 'fill-color': color, 'fill-opacity': 0.85 }
+			});
+		}
+		map.setPaintProperty('placed-regions', 'fill-color', color);
+	}
 
 	onMount(() => {
 		protocol = new Protocol();
@@ -66,21 +90,11 @@
 			attributionControl: false
 		});
 
-		map.on('load', async () => {
-			const response = await fetch(asset('regions/countries.geojson'));
-			const countries = await response.json();
-			const region = countries.features.find(
-				(feature: { properties: { id: string } }) => feature.properties.id === placeholderRegionId
-			);
-			if (!region || !map) return;
-
-			map.addSource('placed-regions', { type: 'geojson', data: region });
-			map.addLayer({
-				id: 'placed-regions',
-				type: 'fill',
-				source: 'placed-regions',
-				paint: { 'fill-color': placeholderRegionColor, 'fill-opacity': 0.85 }
-			});
+		map.on('load', () => {
+			if (pendingPlacement) {
+				applyPlacement(pendingPlacement.region, pendingPlacement.color);
+				pendingPlacement = undefined;
+			}
 		});
 	});
 

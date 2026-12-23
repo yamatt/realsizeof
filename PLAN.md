@@ -158,7 +158,7 @@ This needs more thought than it first looks like, because we now have (at least)
 1. **Scaffold**: SvelteKit project (static adapter), GitHub Pages deploy workflow, empty full-viewport map rendering with chosen base layer. ✅
 2. **Basemap**: real self-built land/ocean PMTiles backdrop (§5), rendered in MapLibre. ✅
 3. **Static region layer**: ✅ country GeoJSON bundle built/pipelined (§6a), one hardcoded country (Japan) rendered on the map as a proof of the data/rendering path. Continents (derived from the same data, §6c) and seas/oceans/lakes (§6b) still to come.
-4. **Search**: search box wired to the region list, selecting one places it in a random colour at its true location.
+4. **Search**: ✅ search box wired to the region list (substring match, keyboard arrow/enter navigation + click, curated-palette random colour per placement). Only countries exist to search yet; continents/seas/oceans/lakes join once §6b/§6c are done. Placing a new region currently replaces the last one -- several at once is milestone 6's job.
 5. **Drag + correction**: implement and verify the latitude scale-correction math; drag one region around and confirm it matches thetruesize.com's behaviour on known comparisons.
 6. **Multiple regions**: support placing/dragging several at once (any mix of kinds), remove/reset.
 7. **URL state**: encode/decode placed regions + positions to/from the URL so a link reproduces the view.
