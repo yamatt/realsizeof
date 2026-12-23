@@ -29,13 +29,35 @@
 // southern edge into one straight line across all 360deg of longitude at
 // -85.05deg (confirmed directly -- only 11 of its 690 points even sit
 // there, but they span the full width), rendering as a crude rectangular
-// slab rather than Antarctica's actual coastline. Both datasets hit the
-// same underlying wall -- Web Mercator, which this whole app's rendering
-// depends on, mathematically cannot represent latitudes past ~85.05deg,
-// so the real pole-ward coastline can never be shown either way -- but
-// Natural Earth's version still traces ~15,000 points of real coastal
-// detail (peninsulas, inlets, islands) up to that same cutoff, confirmed
-// by direct visual comparison, rather than fabricating a flat line.
+// slab rather than Antarctica's actual coastline.
+//
+// That swap alone isn't the end of it, though: Antarctica's real shape is
+// roughly a disc centred on the pole, and Web Mercator fundamentally
+// cannot depict that -- it draws longitude lines as parallel verticals
+// that never converge, so the area actually around a pole gets stretched
+// into a band spanning the full width of the map. Every Mercator-based
+// map (this one included, even with Natural Earth's accurate coastline)
+// shows Antarctica this stretched-out way; it's not a defect in either
+// dataset, it's the projection itself.
+//
+// Fixed here by `rotatePolarShape`: a rigid rotation of the sphere,
+// computed with the standard spherical "destination point given a start,
+// bearing and angular distance" formula, treating each real coastline
+// point's true angular distance from the real south pole as that distance
+// and its real longitude as the bearing. A sphere rotation is an isometry
+// -- it preserves every real distance and angle exactly, so Antarctica's
+// true shape and proportions carry over with zero distortion -- it just
+// relocates which point acts as the "pole" for this one shape, from the
+// real pole (where Mercator cannot render it) to ANTARCTICA_FAKE_POLE,
+// chosen below with margin for every ring of the source data, not just
+// the main landmass. The
+// result is plain GeoJSON in the exact same format as every other
+// country, so nothing downstream -- rendering, drag, rotation, search,
+// URL state -- needs to know this one feature's coordinates don't
+// correspond to its real position; confirmed directly, both in plain
+// lng/lat and projected through the app's actual Web Mercator, that it
+// renders as a recognisable, roughly circular disc with the Antarctic
+// Peninsula clearly visible, not a band.
 //
 // Each source feature carries only an ISO 3166-1 alpha-3 code (e.g. "JPN")
 // and no name, so names are resolved here at build time via
@@ -69,6 +91,63 @@ countries.registerLocale(en);
 // Not a standard ISO 3166-1 code (Kosovo has none allocated), but it's the
 // de facto code this dataset -- and most others -- use for it.
 const nameOverrides = { XKX: 'Kosovo' };
+
+// Where Antarctica's rotated shape (see the file-level comment) is
+// centred: an ordinary point, not a real pole, chosen empirically by
+// checking the rotated result's bounds across every one of the source
+// data's 179 rings (not just the main landmass -- several small nearby
+// islands sit at a bearing from the real pole that, closer to -90deg,
+// would overshoot *past* it and wrap to the wrong side). -60deg keeps
+// every ring comfortably clear of Mercator's ~85.05deg renderable limit
+// (worst case lands at -80.1deg) while still sitting clearly in the far
+// south of the map. The longitude has no "correct" value -- this is
+// already a stylised placement, not Antarctica's real position -- 0 was
+// simply a clean, readable choice.
+const ANTARCTICA_FAKE_POLE = { lat: -60, lng: 0 };
+
+const DEG2RAD = Math.PI / 180;
+const RAD2DEG = 180 / Math.PI;
+
+// Rotates a point that's really at (lng, lat) -- i.e. at true angular
+// distance `90+lat` degrees, bearing `lng`, from the real south pole -- to
+// where it lands if that same real angular offset is measured instead
+// from `fakePole`. A sphere rotation is an isometry (it preserves every
+// real distance and angle exactly), so this carries Antarctica's true
+// shape and proportions over with zero distortion; it just relocates
+// which point acts as its "pole". Standard spherical "destination point
+// given a start, bearing and angular distance" formula.
+function rotateFromSouthPole([lng, lat], fakePole) {
+	const trueAngularDistance = (90 + lat) * DEG2RAD;
+	const bearing = lng * DEG2RAD; // longitude doubles as bearing from a pole
+	const fakePoleLatRad = fakePole.lat * DEG2RAD;
+
+	const rotatedLatRad = Math.asin(
+		Math.sin(fakePoleLatRad) * Math.cos(trueAngularDistance) +
+			Math.cos(fakePoleLatRad) * Math.sin(trueAngularDistance) * Math.cos(bearing)
+	);
+	const rotatedLngRad =
+		fakePole.lng * DEG2RAD +
+		Math.atan2(
+			Math.sin(bearing) * Math.sin(trueAngularDistance) * Math.cos(fakePoleLatRad),
+			Math.cos(trueAngularDistance) - Math.sin(fakePoleLatRad) * Math.sin(rotatedLatRad)
+		);
+
+	return [rotatedLngRad * RAD2DEG, rotatedLatRad * RAD2DEG];
+}
+
+function rotatePolarShape(geometry, fakePole) {
+	const rotateRing = (ring) => ring.map((position) => rotateFromSouthPole(position, fakePole));
+	if (geometry.type === 'Polygon') {
+		return { type: 'Polygon', coordinates: geometry.coordinates.map(rotateRing) };
+	}
+	if (geometry.type === 'MultiPolygon') {
+		return {
+			type: 'MultiPolygon',
+			coordinates: geometry.coordinates.map((polygon) => polygon.map(rotateRing))
+		};
+	}
+	throw new Error(`rotatePolarShape: unsupported geometry type "${geometry.type}"`);
+}
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 const outputDir = join(repoRoot, 'static', 'regions');
@@ -118,7 +197,7 @@ features[antarcticaIndex] = {
 	type: 'Feature',
 	id: 'ATA',
 	properties: { id: 'ATA', name: 'Antarctica', kind: 'country' },
-	geometry: antarcticaFromNaturalEarth.geometry
+	geometry: rotatePolarShape(antarcticaFromNaturalEarth.geometry, ANTARCTICA_FAKE_POLE)
 };
 
 const countriesGeoJSON = { type: 'FeatureCollection', features };
