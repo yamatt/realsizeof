@@ -24,6 +24,19 @@
 // a resolution tradeoff this script can fix) -- a known gap, flagged in
 // PLAN.md rather than silently left unmentioned.
 //
+// Antarctica is a separate special case, swapped in from `world-atlas`
+// (Natural Earth 1:10m) instead: @geo-maps' version flattens its entire
+// southern edge into one straight line across all 360deg of longitude at
+// -85.05deg (confirmed directly -- only 11 of its 690 points even sit
+// there, but they span the full width), rendering as a crude rectangular
+// slab rather than Antarctica's actual coastline. Both datasets hit the
+// same underlying wall -- Web Mercator, which this whole app's rendering
+// depends on, mathematically cannot represent latitudes past ~85.05deg,
+// so the real pole-ward coastline can never be shown either way -- but
+// Natural Earth's version still traces ~15,000 points of real coastal
+// detail (peninsulas, inlets, islands) up to that same cutoff, confirmed
+// by direct visual comparison, rather than fabricating a flat line.
+//
 // Each source feature carries only an ISO 3166-1 alpha-3 code (e.g. "JPN")
 // and no name, so names are resolved here at build time via
 // `i18n-iso-countries` and baked into the output -- the client only ever
@@ -47,6 +60,8 @@ import countries from 'i18n-iso-countries';
 import en from 'i18n-iso-countries/langs/en.json' with { type: 'json' };
 import countryLand10km from '@geo-maps/countries-land-10km/map.geo.json' with { type: 'json' };
 import countryLand1km from '@geo-maps/countries-land-1km/map.geo.json' with { type: 'json' };
+import worldAtlasCountries10m from 'world-atlas/countries-10m.json' with { type: 'json' };
+import { feature as topojsonFeature } from 'topojson-client';
 import mapshaper from 'mapshaper';
 
 countries.registerLocale(en);
@@ -80,6 +95,31 @@ for (const sourceFeature of countryLand1km.features) {
 		features.push(toFeature(sourceFeature));
 	}
 }
+
+// Antarctica swap-in (see the comment at the top of this file): find it in
+// world-atlas's topology by its ISO 3166-1 *numeric* code (world-atlas
+// doesn't carry alpha-3 codes), convert just that one country out of the
+// topology, and replace @geo-maps' crude version with it.
+const worldAtlasGeoJSON = topojsonFeature(
+	worldAtlasCountries10m,
+	worldAtlasCountries10m.objects.countries
+);
+const antarcticaFromNaturalEarth = worldAtlasGeoJSON.features.find(
+	(candidateFeature) => Number(candidateFeature.id) === 10
+);
+if (!antarcticaFromNaturalEarth) {
+	throw new Error('Antarctica (ISO numeric code 010) not found in world-atlas countries-10m');
+}
+const antarcticaIndex = features.findIndex((feature) => feature.id === 'ATA');
+if (antarcticaIndex === -1) {
+	throw new Error('Antarctica (ATA) not found in @geo-maps data to replace');
+}
+features[antarcticaIndex] = {
+	type: 'Feature',
+	id: 'ATA',
+	properties: { id: 'ATA', name: 'Antarctica', kind: 'country' },
+	geometry: antarcticaFromNaturalEarth.geometry
+};
 
 const countriesGeoJSON = { type: 'FeatureCollection', features };
 
