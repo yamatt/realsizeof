@@ -27,7 +27,7 @@ No ads, no trackers, no analytics, no account, no backend. Everything ships as s
 7. Works on both desktop (mouse) and mobile/tablet (touch).
 8. **Shareable URL**: the current state (which regions are placed, their colours, and where they've been dragged to) is reflected in the page URL, so copying/sending the link reproduces the same view for someone else. No account, no server-side storage — it's pure client-side state encoded into the URL (query string or hash).
 
-**Open question:** does a sea/ocean/lake/continent behave identically to a country in the UI (same search box, same drag/scale mechanics), or does it need its own treatment (e.g. a toggle/filter by kind in search, since the lists come from different datasets and a plain name search could get confusing with everything in one box)?
+**Decided (search):** one unified search box across all region kinds, with tabs (or an equivalent filter control) to narrow results to a specific kind — country, continent, sea, ocean, or lake — rather than either a single undifferentiated list or fully separate search boxes per kind. Drag/scale mechanics themselves stay identical across kinds; only the search/browse UI distinguishes them.
 
 **Note on continents:** "how many continents are there" is a genuinely contentious question (5/6/7-continent models disagree on Europe/Asia as one or two, and on whether the Americas are one or two). We're sidestepping the argument rather than taking a side: support all continents from the standard 7-continent model (Africa, Antarctica, Asia, Australia/Oceania, Europe, North America, South America) and leave the model debate alone rather than offering alternate groupings in v1.
 
@@ -49,17 +49,20 @@ This is the whole point of the site, so it's worth being explicit about the mech
 - This means we're not really "moving" GeoJSON and reprojecting from scratch each time (expensive, and raw equal-area reprojection of a dragged shape doesn't actually look like a sensible "I moved this here" — it would deform in ways that look wrong). We're taking the *already-projected* screen geometry and applying a scale correction as a function of latitude. That matches what thetruesize.com actually does.
 - Implementation detail to pin down: do we scale around the shape's centroid, or around the cursor/touch point? (thetruesize.com scales around the shape's own center as it's dragged — worth confirming by testing against the original before committing.)
 
-**Open question for discussion:** build this on top of Leaflet (battle-tested slippy map, easy tiles/zoom/pan, this is what the original uses) vs. a lighter custom approach with D3-geo or plain canvas (full control, no tile dependency, could be more "privacy by default" since we're not pulling tiles from a third party every pan). See §6.
+**Decided:** Leaflet (§5) — it's what thetruesize.com itself uses, it's battle-tested for exactly this (tiles/zoom/pan/overlays), and it's a library you already know and like. See §5 for how it gets its tiles without compromising the privacy stance.
 
 ## 5. Map tiles & privacy
 
-The map itself needs *something* to render land/ocean/borders. Options, roughly in order of "most privacy-friendly":
+**Decided:** self-render our own vector tiles from OpenStreetMap data, bundled as a single [PMTiles](https://protomaps.com/) file and served as a static asset from GitHub Pages — no tile server, no third-party runtime requests, no API key. Rendered in **Leaflet** (per §4) using [`protomaps-leaflet`](https://github.com/protomaps/protomaps-leaflet) — Protomaps' own Leaflet plugin that reads a `.pmtiles` file directly as a Leaflet layer and paints it from a small per-layer style rules object, no separate vector-tile-capable map engine required. Styled so it reads as a clean, Mapbox-Streets-like basemap (soft land/water colours, light place/coastline labels) rather than the default OSM "everything visible" look.
 
-1. **Self-hosted static base layer**: pre-render/bundle a simple world land/ocean/graticule layer (e.g. from Natural Earth data) as vector or a small set of static image tiles, served from GitHub Pages itself. No third-party requests at all, works offline once loaded, but we lose "real" zoomable slippy-map tiles (streets, labels at every zoom level) — arguably fine, since the use case doesn't need street-level detail, just coastlines/borders.
-2. **Third-party tile provider with a privacy-respecting policy** (e.g. CARTO's free basemaps, or OpenFreeMap / Protomaps self-hostable tiles) — still an external request per tile, but no tracking payload, no cookies, no analytics beacon. Protomaps in particular can serve a *single static PMTiles file* from GitHub Pages with no server at all, which fits "static site" well.
-3. Mainstream tile providers (OSM standard tiles, Mapbox, Google) — avoid: usage policies, rate limits, and/or tracking are a bad fit for "privacy focused."
+How this works in practice:
+- A build-time (not runtime) pipeline pulls an OSM extract and generates vector tiles into one `.pmtiles` file, using a tool like [Planetiler](https://github.com/onthegomap/planetiler) or [Tilemaker](https://github.com/systemed/tilemaker) — both are designed for exactly this ("build your own basemap tiles from OSM, offline, no server").
+- Since we only need country/continent/sea-scale detail (not street-level), the tile set stays low-zoom (roughly z0–z6/7), which keeps the `.pmtiles` file a reasonable size to regenerate and commit/publish regularly.
+- **Regeneration cadence**: a scheduled GitHub Actions workflow (e.g. monthly) re-pulls the OSM extract, rebuilds the `.pmtiles` file, and publishes the refreshed tiles (as a repo asset or a release asset, whichever keeps the main repo lean) — so the basemap drifts along with OSM edits without needing a live service.
+- The PMTiles format lets the Leaflet plugin fetch only the byte ranges it needs over plain HTTP range requests, so "static file on GitHub Pages" really is enough — no backend, no tile server, ever.
+- Style: `protomaps-leaflet`'s paint rules are simpler than a full MapLibre style spec (no style-expression language, just per-layer colour/width/label rules in JS), so "Mapbox-like" here means hand-tuning those rules toward Mapbox Streets' palette and label density, not reusing a MapLibre style JSON verbatim. Worth a quick prototype early to confirm this gets close enough to the look you want before investing more in it — if the styling ceiling turns out too low, MapLibre GL JS (which *can* consume full Mapbox-style JSON) is the fallback, at the cost of moving off Leaflet.
 
-**Recommendation to discuss:** Protomaps + PMTiles (self-hosted single file, no server, no third-party runtime calls) or a self-bundled Natural Earth land/ocean layer if we want to guarantee *zero* network requests beyond GitHub Pages itself. Leaning toward the latter for a v1 given we don't need street detail — worth confirming.
+This resolves the map-base-layer and rendering-tech open questions from the previous draft: Leaflet + self-built OSM-derived PMTiles via `protomaps-leaflet`.
 
 ## 6. Region shape data
 
@@ -88,8 +91,8 @@ This needs more thought than it first looks like, because we now have (at least)
 ## 7. Tech stack (proposal)
 
 - **Svelte, where it makes sense** — via Vite (plain Svelte + Vite, static build; SvelteKit only if we end up wanting its routing/adapter conveniences, with the static adapter for GitHub Pages). "Where it makes sense" means: the app shell, search box, result list, placed-region list/legend, and other ordinary DOM UI are a natural fit for Svelte components and reactive state. The map surface and the drag/scale-correction loop are performance-sensitive, frame-by-frame canvas/SVG work with little benefit from a component-reactivity model — likely a thin Svelte wrapper around an otherwise framework-agnostic plain-TS map/render module, so that core logic stays unit-testable and swappable independent of the UI layer.
-- Mapping: Leaflet (if we go the tile-based route) or D3-geo + Canvas/SVG (if we go the fully self-hosted/no-tiles route) — decision depends on §5/§6.
-- No build-time or runtime analytics, no CDNs that aren't the chosen map-tile/font provider (and ideally not even those — self-host fonts too).
+- Mapping: Leaflet + `protomaps-leaflet` for the self-hosted OSM-derived PMTiles basemap (§5), wrapped in a thin Svelte component per the point above.
+- No build-time or runtime analytics, no CDNs beyond the fonts we choose to self-host.
 - GitHub Actions workflow: build → deploy to `gh-pages` branch / GitHub Pages, on push to main.
 
 ## 8. Privacy posture (the actual point of this project)
@@ -116,17 +119,16 @@ This needs more thought than it first looks like, because we now have (at least)
 
 ## 11. Open questions to discuss
 
-1. **Map base layer**: self-hosted static land/ocean layer vs. Protomaps/PMTiles vs. another tile source? (§5)
-2. **Rendering tech**: Leaflet vs. D3-geo/Canvas? Depends on #1.
-3. **Country data source & resolution**: Natural Earth 1:50m vs 1:110m (file size/performance vs. detail), and how to handle disputed territories/micro-states.
-4. **Seas/oceans/lakes data source**: confirm marineregions.org IHO Sea Areas for seas, and whether Natural Earth's ocean/lake layers suffice or a dedicated lakes dataset (e.g. HydroLAKES) is needed. (§6b)
-5. Does search unify all region kinds in one box, or separate/filterable by kind (country vs. continent vs. body of water)? (§3)
-6. Multiple simultaneous regions on screen — any limit? Any UI for listing/managing what's currently placed (besides clicking each one)?
-7. **URL state encoding**: exactly what's encoded (region ids + position, vs. also colour and map viewport), and how compact/readable it should be. (§3.8)
-8. **Svelte scope**: plain Svelte + Vite, or SvelteKit with the static adapter? Leaning toward plain Svelte + Vite for a site this size unless we find a concrete reason to want SvelteKit's routing. (§7)
-9. Include Antarctica as a placeable continent, or leave it out as a special case? (§6c)
-10. Any branding/naming — is "truesizeof" (per the repo name) the public-facing name, distinct enough from the original to avoid confusion, or do we want a clearly different name/visual identity?
-11. License for the project itself (repo currently has a LICENSE file — worth confirming it says what we want, e.g. MIT, and that it's compatible with the Natural Earth / marineregions.org data licenses for redistribution).
+1. **Country data source & resolution**: Natural Earth 1:50m vs 1:110m (file size/performance vs. detail), and how to handle disputed territories/micro-states.
+2. **Seas/oceans/lakes data source**: confirm marineregions.org IHO Sea Areas for seas, and whether Natural Earth's ocean/lake layers suffice or a dedicated lakes dataset (e.g. HydroLAKES) is needed. (§6b)
+3. Multiple simultaneous regions on screen — any limit? Any UI for listing/managing what's currently placed (besides clicking each one)?
+4. **URL state encoding**: exactly what's encoded (region ids + position, vs. also colour and map viewport), and how compact/readable it should be. (§3.8)
+5. **Svelte scope**: plain Svelte + Vite, or SvelteKit with the static adapter? Leaning toward plain Svelte + Vite for a site this size unless we find a concrete reason to want SvelteKit's routing. (§7)
+6. Include Antarctica as a placeable continent, or leave it out as a special case? (§6c)
+7. Any branding/naming — is "truesizeof" (per the repo name) the public-facing name, distinct enough from the original to avoid confusion, or do we want a clearly different name/visual identity?
+8. License for the project itself (repo currently has a LICENSE file — worth confirming it says what we want, e.g. MIT, and that it's compatible with the Natural Earth / marineregions.org data licenses for redistribution).
+
+**Decided since this list was last reviewed:** map base layer & rendering tech (§4/§5 — Leaflet + self-built OSM PMTiles via `protomaps-leaflet`); search UI (§3 — one unified search box, with tabs/filters to narrow by region kind).
 
 ## 12. Rough milestones
 
