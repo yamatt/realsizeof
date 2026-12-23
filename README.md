@@ -6,6 +6,8 @@ See [PLAN.md](./PLAN.md) for the project plan and design decisions.
 
 Built with SvelteKit (static adapter) and MapLibre GL JS, deployed to GitHub Pages.
 
+The favicon is a circular crop of NASA's ["Blue Marble"](https://en.wikipedia.org/wiki/The_Blue_Marble) photograph (AS17-148-22727), taken by the Apollo 17 crew in 1972 — a work of the US federal government and in the public domain.
+
 ## Adding features
 
 Add features to your project with `sv add`:
