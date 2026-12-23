@@ -1,0 +1,57 @@
+name: Update basemap
+
+on:
+  schedule:
+    # Monthly, a few days in and off-peak UTC, avoiding the 1st-of-month/midnight
+    # pile-up on GitHub's shared runners.
+    - cron: '0 5 3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update-basemap:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - run: npm ci
+
+      - name: Install tippecanoe
+        run: sudo apt-get update && sudo apt-get install -y tippecanoe
+
+      - name: Install pmtiles CLI
+        run: |
+          go install github.com/protomaps/go-pmtiles@latest
+          sudo mv "$(go env GOPATH)/bin/go-pmtiles" /usr/local/bin/pmtiles
+
+      - run: npm run build:basemap
+
+      - name: Open a pull request if the basemap changed
+        uses: peter-evans/create-pull-request@v8
+        with:
+          commit-message: 'Refresh basemap.pmtiles from latest map data'
+          title: 'Monthly basemap data refresh'
+          body: >
+            Automated monthly regeneration of `static/basemap.pmtiles` from
+            `@geo-maps/earth-lands-1km` (see `npm run build:basemap`,
+            `scripts/build-basemap.mjs`, PLAN.md §5/§13).
+
+
+            Please preview before merging: a previous regeneration pulled in
+            a real rendering defect from the upstream map data that only
+            showed up on visual inspection, not in CI.
+          branch: automated/basemap-refresh
+          add-paths: static/basemap.pmtiles
+          labels: automated

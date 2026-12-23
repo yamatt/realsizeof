@@ -80,7 +80,7 @@ Current pipeline: `@geo-maps/earth-lands-1km` (plain GeoJSON, no TopoJSON decodi
 
 What's unchanged from the original decision: self-rendered, bundled as one static file, no backend or tile server ever, PMTiles' HTTP range-request support is what makes "static file on GitHub Pages" sufficient.
 
-- **Regeneration & publishing (§13)**: a scheduled monthly GitHub Actions workflow should re-run `npm run build:basemap` (which re-pulls `@geo-maps/earth-lands-1km` via npm — no large external download) and commit/publish the refreshed `.pmtiles` file. Not yet implemented (milestone 10).
+- **Regeneration & publishing (§13)**: `.github/workflows/update-basemap.yml` runs `npm run build:basemap` monthly (plus `workflow_dispatch` for an on-demand run) and opens a pull request if `static/basemap.pmtiles` changed, rather than committing straight to `main`. Deliberately PR-based, not auto-merged like dependabot's: a routine refresh is exactly how the Arctic gap bug above got onto the live site in the first place, so a refresh that changes the rendered map gets a human look before it ships.
 
 This resolves the map-base-layer and rendering-tech open questions from the previous draft: MapLibre GL JS + a self-built, OSM-derived PMTiles basemap.
 
@@ -164,14 +164,14 @@ This needs more thought than it first looks like, because we now have (at least)
 8. **Continents**: derive the 7 continent shapes from the country dataset and wire into search/placement.
 9. **Seas/oceans/lakes**: integrate the second data source once §6b is resolved, extend search/placement to cover it.
 10. **Polish**: mobile/touch, accessibility pass, privacy note, favicon/branding, README.
-11. **CI/publishing**: set up the monthly scheduled data-refresh workflow (§13) alongside the regular build/deploy workflow.
+11. **CI/publishing**: ✅ monthly scheduled data-refresh workflow (§13) alongside the regular build/deploy workflow — currently covers the basemap; extend to the region-shape bundle once §6b is built.
 12. **Ship**: GitHub Pages live, README updated with link + screenshot.
 
 ## 13. CI & publishing
 
 Two separate GitHub Actions workflows, not one:
 
-1. **Build & deploy** — on every push to `main`: build the SvelteKit site (static adapter) and publish it to GitHub Pages. Ordinary CI/CD, runs whenever code changes.
-2. **Monthly data refresh** — on a monthly `schedule` trigger (plus a manual `workflow_dispatch` so it can be re-run on demand): re-pull the upstream sources (OSM extract for the basemap PMTiles per §5; Natural Earth / marineregions.org for the region shape bundle per §6), rebuild both artifacts, and either commit them (triggering workflow 1) or publish directly — whichever keeps the two workflows simplest to reason about rather than tangled together. This is what keeps the basemap and the region data from silently going stale, without needing any live service: the site is still 100% static between refreshes.
+1. **Build & deploy** (`deploy.yml`) — on every push to `main`: build the SvelteKit site (static adapter) and publish it to GitHub Pages. Ordinary CI/CD, runs whenever code changes.
+2. **Monthly data refresh** (`update-basemap.yml`) — on a monthly `schedule` trigger (plus a manual `workflow_dispatch` so it can be re-run on demand): re-run `npm run build:basemap` against the latest `@geo-maps/earth-lands-1km` release, and open a pull request if `static/basemap.pmtiles` changed. Intentionally a PR, not a direct commit or an auto-merge like dependabot's: the Arctic gap bug (§5) was exactly this kind of "routine" data refresh going wrong in a way CI couldn't catch, only a visual check could, so a refresh that actually changes the rendered map waits for a human to look at it before it ships. Once §6b lands, extend this workflow (or add a sibling) to also refresh the country/continent/sea/ocean/lake shape bundle. This is what keeps the map data from silently going stale, without needing any live service: the site is still 100% static between refreshes.
 
 Both workflows are build-time-only — nothing about them runs in the visitor's browser or touches user data, so they don't affect the privacy posture (§8).
