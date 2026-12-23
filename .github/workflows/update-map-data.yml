@@ -21,19 +21,10 @@ jobs:
           node-version: 22
           cache: npm
 
-      - uses: actions/setup-go@v7
-        with:
-          go-version: stable
-
       - run: npm ci
 
       - name: Install tippecanoe
         run: sudo apt-get update && sudo apt-get install -y tippecanoe
-
-      - name: Install pmtiles CLI
-        run: |
-          go install github.com/protomaps/go-pmtiles@latest
-          sudo mv "$(go env GOPATH)/bin/go-pmtiles" /usr/local/bin/pmtiles
 
       - run: npm run build:basemap
 
