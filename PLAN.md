@@ -125,10 +125,9 @@ This needs more thought than it first looks like, because we now have (at least)
 4. **URL state encoding**: exactly what's encoded (region ids + position, vs. also colour and map viewport), and how compact/readable it should be. (§3.8)
 5. **Svelte scope**: plain Svelte + Vite, or SvelteKit with the static adapter? Leaning toward plain Svelte + Vite for a site this size unless we find a concrete reason to want SvelteKit's routing. (§7)
 6. Include Antarctica as a placeable continent, or leave it out as a special case? (§6c)
-7. Any branding/naming — is "truesizeof" (per the repo name) the public-facing name, distinct enough from the original to avoid confusion, or do we want a clearly different name/visual identity?
-8. License for the project itself (repo currently has a LICENSE file — worth confirming it says what we want, e.g. MIT, and that it's compatible with the Natural Earth / marineregions.org data licenses for redistribution).
+7. License for the project itself (repo currently has a LICENSE file — worth confirming it says what we want, e.g. MIT, and that it's compatible with the Natural Earth / marineregions.org data licenses for redistribution).
 
-**Decided since this list was last reviewed:** map base layer & rendering tech (§4/§5 — Leaflet + self-built OSM PMTiles via `protomaps-leaflet`); search UI (§3 — one unified search box, with tabs/filters to narrow by region kind).
+**Decided since this list was last reviewed:** map base layer & rendering tech (§4/§5 — Leaflet + self-built OSM PMTiles via `protomaps-leaflet`); search UI (§3 — one unified search box, with tabs/filters to narrow by region kind); naming — "truesizeof" stays as the public-facing name, no rebrand/distinct-identity needed.
 
 ## 12. Rough milestones
 
