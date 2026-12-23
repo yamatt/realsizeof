@@ -74,13 +74,21 @@
 		};
 	}
 
-	// A region's lng/lat bounding box. Doesn't special-case geometry that
-	// crosses the antimeridian (e.g. Fiji, Russia's Chukotka) -- like the
-	// Monaco/Vatican and disputed-territory gaps already noted in PLAN.md
-	// §6a, a known, accepted limitation rather than a silent one: such a
-	// region's computed box spans almost the whole globe, so it reads as
-	// "already visible" more often than it should, rather than panning
-	// somewhere wrong.
+	// A region's lng/lat bounding box. Handles geometry that crosses the
+	// antimeridian (New Zealand, Fiji, Russia's Chukotka, ...): confirmed
+	// directly against New Zealand's own data, whose raw longitudes range
+	// from -176.89 to 178.54 -- read naively that's a ~355deg-wide box that
+	// overlaps almost any view, so a region there always looked "already
+	// visible" no matter where the camera actually was.
+	//
+	// Computed two ways -- raw, and with negative longitudes shifted by
+	// +360 (wrapping them onto the other side of the antimeridian) -- and
+	// whichever is narrower is the real extent: an ordinary region's raw
+	// box is already its narrowest true width, while a dateline-crossing
+	// one's shifted box collapses from ~355deg down to its real size (here,
+	// ~4.6deg). MapLibre accepts longitudes outside +-180 directly (as an
+	// unwrapped, continuous world position), so the shifted box can be used
+	// as-is for both the visibility check and fitBounds below.
 	type NestedPosition = GeoJSON.Position | NestedPosition[];
 
 	function regionBounds(
@@ -94,11 +102,16 @@
 		let minLat = Infinity;
 		let maxLng = -Infinity;
 		let maxLat = -Infinity;
+		let minShiftedLng = Infinity;
+		let maxShiftedLng = -Infinity;
 		function visit(coordinates: NestedPosition): void {
 			if (typeof coordinates[0] === 'number') {
 				const [lng, lat] = coordinates as GeoJSON.Position;
+				const shiftedLng = lng < 0 ? lng + 360 : lng;
 				if (lng < minLng) minLng = lng;
 				if (lng > maxLng) maxLng = lng;
+				if (shiftedLng < minShiftedLng) minShiftedLng = shiftedLng;
+				if (shiftedLng > maxShiftedLng) maxShiftedLng = shiftedLng;
 				if (lat < minLat) minLat = lat;
 				if (lat > maxLat) maxLat = lat;
 			} else {
@@ -107,10 +120,16 @@
 		}
 		visit(region.geometry.coordinates);
 		if (!isFinite(minLng)) return undefined;
-		return [
-			[minLng, minLat],
-			[maxLng, maxLat]
-		];
+		const useShifted = maxShiftedLng - minShiftedLng < maxLng - minLng;
+		return useShifted
+			? [
+					[minShiftedLng, minLat],
+					[maxShiftedLng, maxLat]
+				]
+			: [
+					[minLng, minLat],
+					[maxLng, maxLat]
+				];
 	}
 
 	// Newly-placed regions outside the current view are panned/zoomed into
