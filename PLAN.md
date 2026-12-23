@@ -54,26 +54,25 @@ This is the whole point of the site, so it's worth being explicit about the mech
 - Implementation detail to pin down: do we scale around the shape's centroid, or around the cursor/touch point? (thetruesize.com scales around the shape's own center as it's dragged — worth confirming by testing against the original before committing.)
 
 **Performance decisions, now that framerate is a stated priority:**
-- Render placed-region overlays with Leaflet's **Canvas renderer** (`L.canvas()`), not its default SVG renderer. SVG means a live DOM element per vertex/path that the browser has to restyle on every drag frame; Canvas redraws as pixels and scales far better once more than one or two regions (especially large/detailed ones) are on screen at once.
-- Drive the drag loop off `requestAnimationFrame`, not directly off every `pointermove` event — coalesce move events to one geometry update per frame so we're never doing more scale-correction math than the screen can actually show.
+- Drag updates for the placed regions go through MapLibre's GeoJSON source `setData()` (or an equivalent efficient update path), driven off `requestAnimationFrame` rather than directly off every `pointermove` event — coalesce move events to one geometry update per frame so we're never doing more scale-correction math than the screen can actually show.
 - Precompute/cache each region's base (undragged) projected geometry once, not on every frame — the per-frame work should be just the scale-correction multiply, not a full re-projection.
 - This also feeds back into the country-data-resolution open question (§11 #1): lean toward the coarser/lighter Natural Earth resolution (or aggressive simplification of the finer one) unless a specific region looks obviously wrong at low detail, since fewer vertices to transform every frame is a direct framerate win — detail loses to speed when they trade off, per the §1 priority.
-- Worth an early, rough perf spike (drag a couple of large/complex countries like Russia or Canada around, with several other regions also placed) before committing further UI work, so we find out early if Leaflet+Canvas actually hits a good framerate or if we need to go further (e.g. a bespoke Canvas/WebGL renderer bypassing Leaflet's overlay system entirely for the draggable regions, keeping Leaflet only for the basemap).
+- Worth an early, rough perf spike (drag a couple of large/complex countries like Russia or Canada around, with several other regions also placed) before committing further UI work, to confirm the real-world framerate and find out early if we need to go further still (e.g. a custom WebGL layer for the draggable regions specifically).
 
-**Decided:** Leaflet (§5) — it's what thetruesize.com itself uses, it's battle-tested for exactly this (tiles/zoom/pan/overlays), and it's a library you already know and like. See §5 for how it gets its tiles without compromising the privacy stance.
+**Decided:** MapLibre GL JS, not Leaflet — reversing the earlier Leaflet-by-preference call now that framerate is the explicit deciding factor (same basis as the tile/rendering stack in §5). MapLibre renders via WebGL (GPU-accelerated), where Leaflet's overlay rendering — even with its Canvas renderer — is CPU-bound 2D Canvas/DOM work; for a site whose entire point is smooth, continuous dragging of (sometimes large, detailed) shapes, MapLibre's rendering model is the better fit on the metric that now matters most. This does mean giving up Leaflet itself (familiarity, and that it's what thetruesize.com uses) in favour of the framerate win. See §5 for how it gets its tiles without compromising the privacy stance.
 
 ## 5. Map tiles & privacy
 
-**Decided:** self-render our own vector tiles from OpenStreetMap data, bundled as a single [PMTiles](https://protomaps.com/) file and served as a static asset from GitHub Pages — no tile server, no third-party runtime requests, no API key. Rendered in **Leaflet** (per §4) using [`protomaps-leaflet`](https://github.com/protomaps/protomaps-leaflet) — Protomaps' own Leaflet plugin that reads a `.pmtiles` file directly as a Leaflet layer and paints it from a small per-layer style rules object, no separate vector-tile-capable map engine required. Styled so it reads as a clean, Mapbox-Streets-like basemap (soft land/water colours, light place/coastline labels) rather than the default OSM "everything visible" look.
+**Decided:** self-render our own vector tiles from OpenStreetMap data, bundled as a single [PMTiles](https://protomaps.com/) file and served as a static asset from GitHub Pages — no tile server, no third-party runtime requests, no API key. Rendered in **MapLibre GL JS** (per §4) via the [`pmtiles` protocol plugin](https://github.com/protomaps/PMTiles), which registers a `pmtiles://` URL scheme MapLibre can read tiles from directly over HTTP range requests — no separate tile server, same as the Leaflet-based approach would have needed, just on the faster renderer. Styled with a full Mapbox-style-spec JSON (MapLibre is Mapbox GL JS's open-source continuation and consumes the same style format) so it reads as a clean, Mapbox-Streets-like basemap — and because it's the real style spec here, not a cut-down paint-rules approximation, matching that look is more direct than it would have been on Leaflet.
 
 How this works in practice:
 - A build-time (not runtime) pipeline pulls an OSM extract and generates vector tiles into one `.pmtiles` file, using a tool like [Planetiler](https://github.com/onthegomap/planetiler) or [Tilemaker](https://github.com/systemed/tilemaker) — both are designed for exactly this ("build your own basemap tiles from OSM, offline, no server").
-- Since we only need country/continent/sea-scale detail (not street-level), the tile set stays low-zoom (roughly z0–z6/7), which keeps the `.pmtiles` file a reasonable size to regenerate and commit/publish regularly.
-- **Regeneration cadence**: a scheduled GitHub Actions workflow (e.g. monthly) re-pulls the OSM extract, rebuilds the `.pmtiles` file, and publishes the refreshed tiles (as a repo asset or a release asset, whichever keeps the main repo lean) — so the basemap drifts along with OSM edits without needing a live service.
-- The PMTiles format lets the Leaflet plugin fetch only the byte ranges it needs over plain HTTP range requests, so "static file on GitHub Pages" really is enough — no backend, no tile server, ever.
-- Style: `protomaps-leaflet`'s paint rules are simpler than a full MapLibre style spec (no style-expression language, just per-layer colour/width/label rules in JS), so "Mapbox-like" here means hand-tuning those rules toward Mapbox Streets' palette and label density, not reusing a MapLibre style JSON verbatim. Worth a quick prototype early to confirm this gets close enough to the look you want before investing more in it — if the styling ceiling turns out too low, MapLibre GL JS (which *can* consume full Mapbox-style JSON) is the fallback, at the cost of moving off Leaflet.
+- Since we only need country/continent/sea-scale detail (not street-level), the tile set stays low-zoom (roughly z0–z6/7), which keeps the `.pmtiles` file a reasonable size to regenerate and publish regularly.
+- **Regeneration & publishing (§13)**: a scheduled monthly GitHub Actions workflow re-pulls the OSM extract, rebuilds the `.pmtiles` file, and publishes it alongside the site.
+- The PMTiles format lets MapLibre fetch only the byte ranges it needs over plain HTTP range requests, so "static file on GitHub Pages" really is enough — no backend, no tile server, ever.
+- Starting point for the style: one of Protomaps' own open basemap styles (already MapLibre-style JSON) reskinned toward Mapbox Streets' palette and label density, rather than writing a style from scratch.
 
-This resolves the map-base-layer and rendering-tech open questions from the previous draft: Leaflet + self-built OSM-derived PMTiles via `protomaps-leaflet`.
+This resolves the map-base-layer and rendering-tech open questions from the previous draft: MapLibre GL JS + self-built OSM-derived PMTiles.
 
 ## 6. Region shape data
 
@@ -102,9 +101,9 @@ This needs more thought than it first looks like, because we now have (at least)
 ## 7. Tech stack (proposal)
 
 - **SvelteKit, with the static adapter (`@sveltejs/adapter-static`)**, prerendered to plain files for GitHub Pages — used where it makes sense. "Where it makes sense" means: the app shell, search box/tabs, result list, placed-region list/legend, and other ordinary DOM UI are a natural fit for Svelte components and reactive state. The map surface and the drag/scale-correction loop are performance-sensitive, frame-by-frame canvas/SVG work with little benefit from a component-reactivity model — likely a thin Svelte wrapper around an otherwise framework-agnostic plain-TS map/render module, so that core logic stays unit-testable and swappable independent of the UI layer. Single-page app (no real routing needed for v1), so SvelteKit's value here is mainly its static-adapter build/output conventions rather than its router.
-- Mapping: Leaflet + `protomaps-leaflet` for the self-hosted OSM-derived PMTiles basemap (§5), wrapped in a thin Svelte component per the point above.
+- Mapping: MapLibre GL JS + the PMTiles protocol plugin for the self-hosted OSM-derived basemap (§5), wrapped in a thin Svelte component per the point above.
 - No build-time or runtime analytics, no CDNs beyond the fonts we choose to self-host.
-- GitHub Actions workflow: build → deploy to `gh-pages` branch / GitHub Pages, on push to main.
+- GitHub Actions workflows: build → deploy to `gh-pages` branch / GitHub Pages on push to main, plus the scheduled monthly data-refresh workflow (§13).
 
 ## 8. Privacy posture (the actual point of this project)
 
@@ -137,7 +136,7 @@ This needs more thought than it first looks like, because we now have (at least)
 4. License for the project itself (repo currently has a LICENSE file — worth confirming it says what we want, e.g. MIT, and that it's compatible with the Natural Earth / marineregions.org data licenses for redistribution).
 5. **Naming**: leaning away from keeping "truesizeof" as the final public-facing name (per feedback — it's probably too close to the original), but no replacement name has been chosen yet. Repo/branch names stay as-is for now; this only affects what the shipped site calls itself. Needs a decision once a good name turns up.
 
-**Decided since this list was last reviewed:** map base layer & rendering tech (§4/§5 — Leaflet + self-built OSM PMTiles via `protomaps-leaflet`); search UI (§3 — one unified search box, with tabs/filters to narrow by region kind); scaling (§3 — identical drag/scale mechanics across all region kinds); URL state (§3 — encodes region ids/position, colours, and viewport); app framework (§7 — SvelteKit with the static adapter); Antarctica (§6c — included as a placeable continent).
+**Decided since this list was last reviewed:** map base layer & rendering tech (§4/§5 — MapLibre GL JS + self-built OSM PMTiles, chosen over Leaflet for framerate); search UI (§3 — one unified search box, with tabs/filters to narrow by region kind); scaling (§3 — identical drag/scale mechanics across all region kinds); URL state (§3 — encodes region ids/position, colours, and viewport); app framework (§7 — SvelteKit with the static adapter); Antarctica (§6c — included as a placeable continent); CI/publishing (§13 — monthly scheduled data-refresh workflow alongside the regular build/deploy workflow).
 
 ## 12. Rough milestones
 
@@ -150,4 +149,14 @@ This needs more thought than it first looks like, because we now have (at least)
 7. **Continents**: derive the 7 continent shapes from the country dataset and wire into search/placement.
 8. **Seas/oceans/lakes**: integrate the second data source once §6b is resolved, extend search/placement to cover it.
 9. **Polish**: mobile/touch, accessibility pass, privacy note, favicon/branding, README.
-10. **Ship**: GitHub Pages live, README updated with link + screenshot.
+10. **CI/publishing**: set up the monthly scheduled data-refresh workflow (§13) alongside the regular build/deploy workflow.
+11. **Ship**: GitHub Pages live, README updated with link + screenshot.
+
+## 13. CI & publishing
+
+Two separate GitHub Actions workflows, not one:
+
+1. **Build & deploy** — on every push to `main`: build the SvelteKit site (static adapter) and publish it to GitHub Pages. Ordinary CI/CD, runs whenever code changes.
+2. **Monthly data refresh** — on a monthly `schedule` trigger (plus a manual `workflow_dispatch` so it can be re-run on demand): re-pull the upstream sources (OSM extract for the basemap PMTiles per §5; Natural Earth / marineregions.org for the region shape bundle per §6), rebuild both artifacts, and either commit them (triggering workflow 1) or publish directly — whichever keeps the two workflows simplest to reason about rather than tangled together. This is what keeps the basemap and the region data from silently going stale, without needing any live service: the site is still 100% static between refreshes.
+
+Both workflows are build-time-only — nothing about them runs in the visitor's browser or touches user data, so they don't affect the privacy posture (§8).
