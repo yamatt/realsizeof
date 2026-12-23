@@ -1,4 +1,4 @@
-name: Update basemap
+name: Update map data
 
 on:
   schedule:
@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 jobs:
-  update-basemap:
+  update-map-data:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -37,14 +37,16 @@ jobs:
 
       - run: npm run build:basemap
 
-      - name: Commit and push the basemap if it changed
+      - run: npm run build:regions
+
+      - name: Commit and push map data if it changed
         run: |
-          if git diff --quiet -- static/basemap.pmtiles; then
-            echo "No change to static/basemap.pmtiles; nothing to commit."
+          if git diff --quiet -- static/basemap.pmtiles static/regions/; then
+            echo "No change to static/basemap.pmtiles or static/regions/; nothing to commit."
             exit 0
           fi
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          git add static/basemap.pmtiles
-          git commit -m 'Refresh basemap.pmtiles from latest map data'
+          git add static/basemap.pmtiles static/regions/
+          git commit -m 'Refresh map data from latest sources'
           git push

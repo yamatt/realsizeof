@@ -1,9 +1,7 @@
 #!/usr/bin/env node
-// Builds static/regions/countries.geojson and static/regions/continents.geojson:
-// the searchable/draggable shapes behind PLAN.md §6a/§6c. Seas, oceans and
-// large lakes will join this bundle later (§6b); countries and continents
-// come first since everything else in the "pick a region, drag it around"
-// flow needs this to exist first.
+// Builds the searchable/draggable shapes behind PLAN.md §6a/§6b/§6c:
+// static/regions/countries.geojson, continents.geojson, seas-oceans.geojson
+// and lakes.geojson.
 //
 // Source data is `@geo-maps/countries-land-10km` (OSM-derived, per-country
 // GeoJSON) -- the same family as the basemap's @geo-maps/earth-lands-1km
@@ -43,6 +41,27 @@
 // static. Deliberately excluded from the continent dissolve below: their
 // land is already part of the United Kingdom's own shape, so including
 // them too would double it up.
+//
+// Seas, oceans and large lakes (§6b) turn out not to need the second data
+// source (marineregions.org's IHO Sea Areas) PLAN.md originally expected:
+// Natural Earth's own `ne_10m_geography_marine_polys` already carries real
+// named polygons -- not just label points -- for both, with a `featurecla`
+// of "ocean" (7 entries; the Atlantic and Pacific are each split into
+// North/South, Natural Earth's own convention, kept as-is rather than
+// redissolved) or "sea" (71). Filtered to just those two classes -- this
+// file also carries bays, gulfs, straits, fjords and the like, which
+// weren't asked for. Large lakes come from the separate `ne_10m_lakes`
+// (1,355 lakes total at every size); cut down to `scalerank <= 1` (29),
+// Natural Earth's own prominence ranking, which confirmed directly to
+// land on recognisable, globally-known lakes (the Great Lakes, the African
+// Great Lakes, Baikal, Titicaca, ...) without pulling in the long tail of
+// minor ones. Both fetched once from the same GitHub mirror as the UK
+// nations data above, trimmed to id/name/kind/geometry and committed as
+// scripts/data/seas-oceans.geojson and scripts/data/lakes.geojson for the
+// same reason -- large, static reference data, not worth a live fetch on
+// every build. No ISO-style code exists for any of these, so ids are a
+// slug of the name instead (e.g. "sea:black-sea"), confirmed unique within
+// each kind.
 //
 // Antarctica is a separate special case, swapped in from `world-atlas`
 // (Natural Earth 1:10m) instead: @geo-maps' version flattens its entire
@@ -335,3 +354,27 @@ async function simplifyAndWrite(features, fileName, label) {
 
 await simplifyAndWrite(countryFeatures, 'countries.geojson', 'countries');
 await simplifyAndWrite(continentFeatures, 'continents.geojson', 'continents');
+
+// Seas, oceans and lakes (see the file-level comment) need no
+// transformation of their own -- already plain, already-named polygons --
+// just the same trim-to-feature-shape and simplify pass as everything else.
+function toTrimmedFeature(sourceFeature) {
+	return {
+		type: 'Feature',
+		id: sourceFeature.properties.id,
+		properties: sourceFeature.properties,
+		geometry: sourceFeature.geometry
+	};
+}
+
+const seasOceans = JSON.parse(
+	readFileSync(join(repoRoot, 'scripts', 'data', 'seas-oceans.geojson'), 'utf8')
+);
+await simplifyAndWrite(
+	seasOceans.features.map(toTrimmedFeature),
+	'seas-oceans.geojson',
+	'seas/oceans'
+);
+
+const lakes = JSON.parse(readFileSync(join(repoRoot, 'scripts', 'data', 'lakes.geojson'), 'utf8'));
+await simplifyAndWrite(lakes.features.map(toTrimmedFeature), 'lakes.geojson', 'lakes');

@@ -1,7 +1,7 @@
 import { asset } from '$app/paths';
 import { boundsCenter, geometryBounds } from './geometry';
 
-export type RegionKind = 'country' | 'continent';
+export type RegionKind = 'country' | 'continent' | 'sea' | 'ocean' | 'lake';
 
 export interface RegionProperties {
 	id: string;
@@ -75,13 +75,15 @@ async function loadFeatureCollection(url: string): Promise<RegionFeature[]> {
 	return collection.features;
 }
 
-// Both files share one `{id, name, kind, geometry}` shape (PLAN.md §6d), so
-// the rest of the app -- search, placement, drag -- treats every region the
-// same regardless of which file it came from.
+// All four files share one `{id, name, kind, geometry}` shape (PLAN.md §6d),
+// so the rest of the app -- search, placement, drag -- treats every region
+// the same regardless of which file it came from.
 export async function loadRegions(): Promise<RegionFeature[]> {
-	const [countryFeatures, continentFeatures] = await Promise.all([
+	const [countryFeatures, continentFeatures, seaOceanFeatures, lakeFeatures] = await Promise.all([
 		loadFeatureCollection(asset('regions/countries.geojson')),
-		loadFeatureCollection(asset('regions/continents.geojson'))
+		loadFeatureCollection(asset('regions/continents.geojson')),
+		loadFeatureCollection(asset('regions/seas-oceans.geojson')),
+		loadFeatureCollection(asset('regions/lakes.geojson'))
 	]);
-	return [...countryFeatures, ...continentFeatures];
+	return [...countryFeatures, ...continentFeatures, ...seaOceanFeatures, ...lakeFeatures];
 }

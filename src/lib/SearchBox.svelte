@@ -72,7 +72,7 @@
 		bind:this={inputEl}
 		bind:value={query}
 		type="text"
-		placeholder="Search for a country…"
+		placeholder="Search for a country, continent, sea, ocean or lake…"
 		role="combobox"
 		aria-expanded={results.length > 0}
 		aria-controls="search-results"
@@ -89,8 +89,8 @@
 						onclick={() => select(region)}
 					>
 						{region.properties.name}
-						{#if region.properties.kind === 'continent'}
-							<span class="kind">continent</span>
+						{#if region.properties.kind !== 'country'}
+							<span class="kind">{region.properties.kind}</span>
 						{/if}
 					</button>
 				</li>
@@ -161,9 +161,11 @@
 		margin-left: 0.4rem;
 		font-size: 0.75rem;
 		color: #888;
-		/* Only continents carry this label (country is the unlabelled
-		   default), to disambiguate the rare name clash -- "Australia" the
-		   country vs. "Australia/Oceania" the continent -- without adding
-		   visual noise to every other result. */
+		/* Country is the unlabelled default (it's the large majority of
+		   results); every other kind carries its label, both to disambiguate
+		   the rare name clash -- "Australia" the country vs.
+		   "Australia/Oceania" the continent -- and, now that seas, oceans
+		   and lakes are also searchable, to make clear which kind of thing
+		   a given result actually is. */
 	}
 </style>
