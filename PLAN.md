@@ -4,7 +4,7 @@ A privacy-respecting, ad-free reimplementation of [thetruesize.com](https://thet
 
 ## 1. Goal
 
-Let a user pick a region — a country, a continent, or a sea, ocean, or large lake — see it rendered on a world map in a random colour, and drag it anywhere on the map. As it moves, its on-screen shape/size is corrected so it still represents its *true* relative size at that latitude (countering the distortion inherent in flat map projections) — the core "aha" of the original site (Greenland isn't actually bigger than Africa; Japan is about as long as UK-to-Spain), extended to things like "the Mediterranean is smaller than you think" or "Lake Superior vs. the North Sea."
+Let a user pick a region — a country, a continent, or a sea, ocean, or large lake — see it rendered on a world map in a random colour, and drag it anywhere on the map. As it moves, its on-screen shape/size is corrected so it still represents its _true_ relative size at that latitude (countering the distortion inherent in flat map projections) — the core "aha" of the original site (Greenland isn't actually bigger than Africa; Japan is about as long as UK-to-Spain), extended to things like "the Mediterranean is smaller than you think" or "Lake Superior vs. the North Sea."
 
 No ads, no trackers, no analytics, no account, no backend. Everything ships as static files.
 
@@ -38,7 +38,8 @@ No ads, no trackers, no analytics, no account, no backend. Everything ships as s
 **Decided (URL state):** encode all of it — region ids + position, assigned colours, and map viewport (center/zoom) — so a shared link reproduces the view exactly, not just equivalently (same positions but re-randomized colours, say). Stays compact-but-opaque (a long encoded string is fine); this is also the one deliberate exception to "no persisted state at all" in the privacy posture, and it's entirely client-side/in the link itself, never sent anywhere (§8).
 
 ### Likely v1.1+ (not blocking first release)
-- Toggle for projection (Mercator vs. an equal-area option) to show *why* the distortion happens.
+
+- Toggle for projection (Mercator vs. an equal-area option) to show _why_ the distortion happens.
 - Keyboard-accessible alternative to drag (arrow keys to nudge a selected shape).
 - Dark mode.
 - Further region types (rivers by length? deserts? — only if the shape data makes it easy; see §6a).
@@ -49,11 +50,12 @@ This is the whole point of the site, so it's worth being explicit about the mech
 
 - The base map uses a standard web map projection (Web Mercator is the easy/default choice — it's what every slippy-map library speaks natively).
 - Web Mercator inflates area as you move away from the equator, by a factor of roughly `1 / cos(latitude)` (the "scale factor" at a given latitude).
-- The trick: when a country shape is drawn at its *true* (original) location, render it at native map scale. When it's dragged to a *new* latitude, scale the shape's geometry by the ratio of scale factors between the original latitude and the new latitude (`cos(originalLat) / cos(newLat)`, roughly — needs the exact Mercator derivation, not just a naive cosine, to be accurate), centered on the drag point. That correction is what makes a country "shrink" as you drag it toward the poles and "grow" as you drag it toward the equator, cancelling out Mercator's distortion so relative sizes stay visually true no matter where on the map two shapes sit.
-- This means we're not really "moving" GeoJSON and reprojecting from scratch each time (expensive, and raw equal-area reprojection of a dragged shape doesn't actually look like a sensible "I moved this here" — it would deform in ways that look wrong). We're taking the *already-projected* screen geometry and applying a scale correction as a function of latitude. That matches what thetruesize.com actually does.
+- The trick: when a country shape is drawn at its _true_ (original) location, render it at native map scale. When it's dragged to a _new_ latitude, scale the shape's geometry by the ratio of scale factors between the original latitude and the new latitude (`cos(originalLat) / cos(newLat)`, roughly — needs the exact Mercator derivation, not just a naive cosine, to be accurate), centered on the drag point. That correction is what makes a country "shrink" as you drag it toward the poles and "grow" as you drag it toward the equator, cancelling out Mercator's distortion so relative sizes stay visually true no matter where on the map two shapes sit.
+- This means we're not really "moving" GeoJSON and reprojecting from scratch each time (expensive, and raw equal-area reprojection of a dragged shape doesn't actually look like a sensible "I moved this here" — it would deform in ways that look wrong). We're taking the _already-projected_ screen geometry and applying a scale correction as a function of latitude. That matches what thetruesize.com actually does.
 - Implementation detail to pin down: do we scale around the shape's centroid, or around the cursor/touch point? (thetruesize.com scales around the shape's own center as it's dragged — worth confirming by testing against the original before committing.)
 
 **Performance decisions, now that framerate is a stated priority:**
+
 - Drag updates for the placed regions go through MapLibre's GeoJSON source `setData()` (or an equivalent efficient update path), driven off `requestAnimationFrame` rather than directly off every `pointermove` event — coalesce move events to one geometry update per frame so we're never doing more scale-correction math than the screen can actually show.
 - Precompute/cache each region's base (undragged) projected geometry once, not on every frame — the per-frame work should be just the scale-correction multiply, not a full re-projection.
 - This also feeds back into the country-data-resolution open question (§11 #1): lean toward the coarser/lighter Natural Earth resolution (or aggressive simplification of the finer one) unless a specific region looks obviously wrong at low detail, since fewer vertices to transform every frame is a direct framerate win — detail loses to speed when they trade off, per the §1 priority.
@@ -66,6 +68,7 @@ This is the whole point of the site, so it's worth being explicit about the mech
 **Decided:** self-render our own vector tiles from OpenStreetMap data, bundled as a single [PMTiles](https://protomaps.com/) file and served as a static asset from GitHub Pages — no tile server, no third-party runtime requests, no API key. Rendered in **MapLibre GL JS** (per §4) via the [`pmtiles` protocol plugin](https://github.com/protomaps/PMTiles), which registers a `pmtiles://` URL scheme MapLibre can read tiles from directly over HTTP range requests — no separate tile server, same as the Leaflet-based approach would have needed, just on the faster renderer. Styled with a full Mapbox-style-spec JSON (MapLibre is Mapbox GL JS's open-source continuation and consumes the same style format) so it reads as a clean, Mapbox-Streets-like basemap — and because it's the real style spec here, not a cut-down paint-rules approximation, matching that look is more direct than it would have been on Leaflet.
 
 How this works in practice:
+
 - A build-time (not runtime) pipeline pulls an OSM extract and generates vector tiles into one `.pmtiles` file, using a tool like [Planetiler](https://github.com/onthegomap/planetiler) or [Tilemaker](https://github.com/systemed/tilemaker) — both are designed for exactly this ("build your own basemap tiles from OSM, offline, no server").
 - Since we only need country/continent/sea-scale detail (not street-level), the tile set stays low-zoom (roughly z0–z6/7), which keeps the `.pmtiles` file a reasonable size to regenerate and publish regularly.
 - **Regeneration & publishing (§13)**: a scheduled monthly GitHub Actions workflow re-pulls the OSM extract, rebuilds the `.pmtiles` file, and publishes it alongside the site.
@@ -79,22 +82,26 @@ This resolves the map-base-layer and rendering-tech open questions from the prev
 This needs more thought than it first looks like, because we now have (at least) four different kinds of shape, drawing on several different datasets with different conventions, resolutions, and licenses — this is flagged as unresolved rather than decided below.
 
 ### 6a. Countries
+
 - Source: [Natural Earth](https://www.naturalearthdata.com/) (public domain) is the standard choice — comes in multiple resolutions (1:10m / 1:50m / 1:110m), has a sensible country list, permissive license, and is what most "compare country sizes" projects use. Alternative: [geoBoundaries](https://www.geoboundaries.org/) (also open, slightly different disputed-territory handling).
 - Need a name → ISO code → geometry lookup for the search box (e.g. ISO 3166-1 alpha-2/alpha-3 + common names, so "UK"/"United Kingdom"/"Great Britain" all resolve).
 - **Open question, no solution yet:** how to handle disputed territories / multiple names for the same place / micro-states with tiny geometry that's hard to grab and drag. Confirmed as a real issue, but nobody has a concrete fix in mind right now — default/fallback for v1 is to just ship Natural Earth's own country list as-is and revisit specific disputes only if/when they come up as actual complaints, rather than trying to solve it up front.
 
 ### 6b. Seas, oceans, large lakes
+
 - Oceans and lakes: Natural Earth also ships physical-vectors layers for oceans and lakes (`ne_*_ocean`, `ne_*_lakes`), so the same pipeline/source can likely cover large lakes and the major oceans without a second dataset.
 - Seas are the harder case: a "sea" (Mediterranean, North Sea, Sea of Japan, ...) isn't a universally agreed-upon polygon the way a country border is — it's a named, commonly-understood-but-fuzzily-bounded part of an ocean. The standard reference for this is the IHO's "Limits of Oceans and Seas" (as digitized by [marineregions.org](https://www.marineregions.org/)/VLIZ, the "IHO Sea Areas" dataset) — free to use, but a different source, license, and geometry convention than Natural Earth, so it's a separate integration, not a free extension of §6a.
 - **Open question (blocking, needs a decision before §6 work starts):** confirm marineregions.org's IHO Sea Areas as the seas source (license terms, attribution requirements), and confirm whether Natural Earth's ocean/lake layers are detailed enough for the "large lakes" use case or whether a dedicated lakes dataset (e.g. HydroLAKES) is needed for anything beyond the handful of largest lakes.
 - Once sources are settled, all kinds likely still get unified into one internal shape format (GeoJSON/TopoJSON + a common `{id, name, kind, geometry}` record) so search/placement/drag code doesn't need to care which dataset a shape came from.
 
 ### 6c. Continents
+
 - No separate shape dataset needed: Natural Earth's country polygons already carry a `CONTINENT` attribute, so a continent shape can be derived at build time by dissolving/unioning all countries that share a continent value into one multipolygon. Same source as §6a, just aggregated differently — no new license or convention to deal with.
 - Fixed list of 7 (see the continents note in §3) rather than a searchable long tail, so this is also simpler on the search/UI side than countries or seas.
 - **Decided:** include Antarctica as a placeable continent, same as the other six — no special-casing.
 
 ### 6d. Common pipeline
+
 - Pre-process whichever source shapefiles into a single simplified GeoJSON/TopoJSON bundle at build time (not shipped raw) — simplify geometry for file size and drag performance, keep enough detail to be recognisable.
 - Build-time pipeline (not runtime) so the static site never fetches/parses raw shapefiles in the browser.
 
@@ -118,12 +125,12 @@ This needs more thought than it first looks like, because we now have (at least)
 
 - Touch drag must work as well as mouse drag (pointer events, not mouse-only listeners).
 - Search box must be keyboard-navigable (type-ahead, arrow keys through results, enter to select).
-- Dragged shapes need *some* non-pointer way to be manipulated for keyboard/screen-reader users (v1.1 candidate above) — flagging now so it's not forgotten entirely.
+- Dragged shapes need _some_ non-pointer way to be manipulated for keyboard/screen-reader users (v1.1 candidate above) — flagging now so it's not forgotten entirely.
 - Color choice for "random colour per country" should avoid pure-random picks that could produce poor contrast against ocean/land or against each other — pick from a curated palette randomly rather than fully random RGB.
 
 ## 10. Testing
 
-- Unit tests for the core scale-correction math (this is the one piece of logic that must be *right*, independent of UI).
+- Unit tests for the core scale-correction math (this is the one piece of logic that must be _right_, independent of UI).
 - Visual/manual check against thetruesize.com for a couple of known comparisons (Greenland vs Africa, Japan vs UK-Spain) as a sanity check that our correction matches reality.
 - Basic end-to-end smoke test (search → place → drag) via Playwright, if we want CI confidence beyond unit tests.
 - **Framerate check** (per the §1 priority): manually profile dragging with several large/detailed regions placed at once (e.g. Russia, Canada, a couple of oceans) using the browser's performance panel, and treat a janky drag as a bug to fix, not a known limitation to note and move past.
