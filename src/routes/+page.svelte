@@ -38,8 +38,14 @@
 			placement.id === id ? { ...placement, currentCenter } : placement
 		);
 	}
+
+	function handleRotate(id: string, rotation: number) {
+		placements = placements.map((placement) =>
+			placement.id === id ? { ...placement, rotation } : placement
+		);
+	}
 </script>
 
-<WorldMap {placements} onRemove={handleRemove} onDrag={handleDrag} />
+<WorldMap {placements} onRemove={handleRemove} onDrag={handleDrag} onRotate={handleRotate} />
 <SearchBox {regions} onSelect={handleSelect} />
 <RegionList {placements} onRemove={handleRemove} />

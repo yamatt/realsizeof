@@ -14,18 +14,26 @@
 	import 'maplibre-gl/dist/maplibre-gl.css';
 	import type { Placement } from './regions';
 	import { geometryBounds } from './geometry';
-	import { repositionGeometry, toMercator, fromMercator, type MercatorPoint } from './projection';
+	import {
+		repositionGeometry,
+		rotateGeometry,
+		toMercator,
+		fromMercator,
+		type MercatorPoint
+	} from './projection';
 
 	setWorkerUrl(maplibreWorkerUrl);
 
 	let {
 		placements,
 		onRemove,
-		onDrag
+		onDrag,
+		onRotate
 	}: {
 		placements: Placement[];
 		onRemove: (id: string) => void;
 		onDrag: (id: string, currentCenter: GeoJSON.Position) => void;
+		onRotate: (id: string, rotation: number) => void;
 	} = $props();
 
 	let container: HTMLDivElement;
@@ -73,10 +81,18 @@
 			type: 'FeatureCollection',
 			features: placements.map((placement) => ({
 				...placement.region,
-				geometry: repositionGeometry(
-					placement.region.geometry,
-					placement.homeCenter,
-					placement.currentCenter
+				// Rotation is applied after repositioning, around the region's
+				// already-moved current centre -- it's a cosmetic orientation
+				// change on top of the true-size transform, not a replacement
+				// for it (PLAN.md §4).
+				geometry: rotateGeometry(
+					repositionGeometry(
+						placement.region.geometry,
+						placement.homeCenter,
+						placement.currentCenter
+					),
+					placement.currentCenter,
+					placement.rotation
 				),
 				properties: {
 					...placement.region.properties,
@@ -121,10 +137,87 @@
 	let lastTapTime = 0;
 	const DOUBLE_TAP_MS = 400;
 
+	// Rotate state (wheel, or a two-finger touch twist). `kind` distinguishes
+	// them because they're driven very differently -- wheel is a sequence of
+	// discrete steps with no natural "gesture end" event of its own (so it's
+	// closed out by an idle timeout instead, see WHEEL_ROTATE_IDLE_MS), while
+	// a touch twist is tracked continuously from the angle between two
+	// specific fingers (by id, so it keeps tracking the same two correctly
+	// even if a third incidental touch comes and goes) until one of them
+	// lifts. Both end up driving the same `pendingRotation`/`endRotate`.
+	let rotateState:
+		| { kind: 'wheel'; placementId: string }
+		| {
+				kind: 'touch';
+				placementId: string;
+				touchIds: [number, number];
+				startAngle: number;
+				startRotation: number;
+		  }
+		| undefined;
+	let pendingRotation: number | undefined;
+	let rotateFrameRequested = false;
+	let wheelRotateTimeout: ReturnType<typeof setTimeout> | undefined;
+	// Deliberately coarse, fixed-size steps rather than tracking the wheel's
+	// own delta magnitude -- "you'll lose fine rotation on a mouse wheel,
+	// but that's a compromise you have to make" (explicitly accepted): a
+	// wheel is for zooming, so a notch-at-a-time nudge is what's wanted here,
+	// not a fine analog control.
+	const WHEEL_ROTATE_STEP_DEGREES = 10;
+	const WHEEL_ROTATE_IDLE_MS = 250;
+
 	const emptyFeatureCollection: GeoJSON.FeatureCollection = {
 		type: 'FeatureCollection',
 		features: []
 	};
+
+	// Shared by drag and rotate: moves one placement out of the shared
+	// 'placed-regions' source into the single-feature 'dragging-region' one
+	// (see where that source is created, below), so a live per-frame update
+	// only ever retessellates the one feature actually changing.
+	function beginInteraction(placementId: string): Placement | undefined {
+		if (!map) return undefined;
+		const placement = placements.find((candidate) => candidate.id === placementId);
+		if (!placement) return undefined;
+		const staticPlacements = placements.filter((candidate) => candidate.id !== placementId);
+		(map.getSource('placed-regions') as GeoJSONSource).setData(
+			toFeatureCollection(staticPlacements)
+		);
+		(map.getSource('dragging-region') as GeoJSONSource).setData(toFeatureCollection([placement]));
+		return placement;
+	}
+
+	// The live per-frame hot path for whichever placement is mid-interaction:
+	// only 'dragging-region' (a single feature) is retessellated here.
+	function updateActivePlacement(placementId: string, patch: Partial<Placement>) {
+		const placement = placements.find((candidate) => candidate.id === placementId);
+		if (!placement || !map) return;
+		(map.getSource('dragging-region') as GeoJSONSource | undefined)?.setData(
+			toFeatureCollection([{ ...placement, ...patch }])
+		);
+	}
+
+	// Restores 'placed-regions' to the full placements list -- with one
+	// placement patched to its final value, if the interaction actually
+	// changed anything -- and clears 'dragging-region'. Always called at the
+	// end of an interaction, even with no patch (a plain click/tap that
+	// never moves still has to be put back: confirmed directly that skipping
+	// this left a tapped/clicked placement stranded in 'dragging-region',
+	// silently breaking removal).
+	function endInteraction(placementId: string, patch?: Partial<Placement>) {
+		if (!map) return;
+		const settled = patch
+			? placements.map((placement) =>
+					placement.id === placementId ? { ...placement, ...patch } : placement
+				)
+			: placements;
+		(map.getSource('placed-regions') as GeoJSONSource | undefined)?.setData(
+			toFeatureCollection(settled)
+		);
+		(map.getSource('dragging-region') as GeoJSONSource | undefined)?.setData(
+			emptyFeatureCollection
+		);
+	}
 
 	function endDrag(isTouch = false) {
 		if (!dragState || !map) return;
@@ -139,9 +232,8 @@
 			if (lastTapPlacementId === placementId && now - lastTapTime < DOUBLE_TAP_MS) {
 				lastTapPlacementId = undefined;
 				onRemove(placementId);
-				const remaining = placements.filter((placement) => placement.id !== placementId);
 				(map.getSource('placed-regions') as GeoJSONSource | undefined)?.setData(
-					toFeatureCollection(remaining)
+					toFeatureCollection(placements.filter((placement) => placement.id !== placementId))
 				);
 				(map.getSource('dragging-region') as GeoJSONSource | undefined)?.setData(
 					emptyFeatureCollection
@@ -151,26 +243,24 @@
 			lastTapPlacementId = placementId;
 			lastTapTime = now;
 		}
-		// Mousedown/touchstart always moves the grabbed placement into 'dragging-region'
-		// (see there), even for a plain click or the first click of a
-		// double-click that never actually moves -- so this must always put
-		// it back, not only when there was net movement (confirmed directly:
-		// skipping this when finalCenter was unset left a double-clicked
-		// placement stranded in 'dragging-region' and invisible to
-		// placedRegionAt's 'placed-regions'-only query, silently breaking
-		// removal). onDrag (committing a new position to the parent) is
-		// still only called when something actually moved.
+		// onDrag (committing a new position to the parent) is only called
+		// when something actually moved; endInteraction still always runs
+		// (see its own comment).
 		if (finalCenter) onDrag(placementId, finalCenter);
-		const settled = placements.map((placement) =>
-			placement.id === placementId && finalCenter
-				? { ...placement, currentCenter: finalCenter }
-				: placement
-		);
-		(map.getSource('placed-regions') as GeoJSONSource | undefined)?.setData(
-			toFeatureCollection(settled)
-		);
-		(map.getSource('dragging-region') as GeoJSONSource | undefined)?.setData(
-			emptyFeatureCollection
+		endInteraction(placementId, finalCenter ? { currentCenter: finalCenter } : undefined);
+	}
+
+	function endRotate() {
+		if (!rotateState || !map) return;
+		const { placementId } = rotateState;
+		const finalRotation = pendingRotation;
+		rotateState = undefined;
+		pendingRotation = undefined;
+		clearTimeout(wheelRotateTimeout);
+		if (finalRotation !== undefined) onRotate(placementId, finalRotation);
+		endInteraction(
+			placementId,
+			finalRotation !== undefined ? { rotation: finalRotation } : undefined
 		);
 	}
 
@@ -185,9 +275,20 @@
 		endDrag(false);
 	}
 	function handleTouchEnd() {
+		if (rotateState?.kind === 'touch') {
+			endRotate();
+			return;
+		}
 		endDrag(true);
 	}
 	function handleTouchCancel() {
+		if (rotateState?.kind === 'touch') {
+			// Cancelled rather than a deliberate release -- committing
+			// whatever rotation had been reached so far is simpler, and no
+			// more surprising, than silently discarding it.
+			endRotate();
+			return;
+		}
 		// A cancelled touch (e.g. the OS interrupting it) isn't a deliberate
 		// tap, so it shouldn't count toward double-tap-to-remove.
 		endDrag(false);
@@ -363,7 +464,7 @@
 			// accepted, minor edge case, not one worth extra complexity to
 			// fully distinguish).
 			function startDrag(placementId: string, point: { x: number; y: number }) {
-				const placement = placements.find((candidate) => candidate.id === placementId);
+				const placement = beginInteraction(placementId);
 				if (!placement) return;
 				map!.dragPan.disable();
 				map!.getCanvas().style.cursor = 'grabbing';
@@ -373,16 +474,6 @@
 					startPointerXY: toMercator([pointer.lng, pointer.lat]),
 					startCenterXY: toMercator(placement.currentCenter)
 				};
-				// Move the grabbed placement out of the shared source into the
-				// drag-only one -- see the comment where 'dragging-region' is
-				// created, above.
-				const staticPlacements = placements.filter((candidate) => candidate.id !== placementId);
-				(map!.getSource('placed-regions') as GeoJSONSource).setData(
-					toFeatureCollection(staticPlacements)
-				);
-				(map!.getSource('dragging-region') as GeoJSONSource).setData(
-					toFeatureCollection([placement])
-				);
 			}
 
 			function updateDrag(point: { x: number; y: number }) {
@@ -395,19 +486,27 @@
 				});
 				if (dragFrameRequested) return;
 				dragFrameRequested = true;
-				// The per-frame hot path: only 'dragging-region' (a single
-				// feature) is retessellated here, not the whole placements set --
 				// onDrag (updating the parent's own placements state) is
 				// deferred to drag end, in endDrag, not called per frame.
 				requestAnimationFrame(() => {
 					dragFrameRequested = false;
-					if (!dragState || !pendingDragCenter || !map) return;
-					const placement = placements.find((candidate) => candidate.id === dragState!.placementId);
-					if (!placement) return;
-					(map.getSource('dragging-region') as GeoJSONSource | undefined)?.setData(
-						toFeatureCollection([{ ...placement, currentCenter: pendingDragCenter }])
-					);
+					if (!dragState || !pendingDragCenter) return;
+					updateActivePlacement(dragState.placementId, { currentCenter: pendingDragCenter });
 				});
+			}
+
+			// The angle (radians) of the line from one touch point to another --
+			// used to track a two-finger twist frame to frame. clientX/clientY
+			// are used directly rather than map-relative coordinates: for a
+			// *difference* between two points, a constant offset (the canvas's
+			// position on the page) cancels out, so there's no need to convert.
+			function angleBetweenTouches(a: Touch, b: Touch): number {
+				return Math.atan2(b.clientY - a.clientY, b.clientX - a.clientX);
+			}
+
+			function pointFromClient(clientX: number, clientY: number): { x: number; y: number } {
+				const rect = map!.getCanvas().getBoundingClientRect();
+				return { x: clientX - rect.left, y: clientY - rect.top };
 			}
 
 			map.on('mousedown', (event) => {
@@ -427,16 +526,91 @@
 
 			map.on('mouseup', handleMouseUp);
 
+			// Rotating a region with the mouse wheel (PLAN.md §3/§4): hovering
+			// over a placed region and scrolling rotates it in fixed steps
+			// instead of zooming the map -- scrolling anywhere else still
+			// zooms as normal. Unlike drag, a wheel gesture has no native
+			// start/end event of its own, so a session (one placement split
+			// into 'dragging-region', committed once via onRotate) is instead
+			// closed out after a short idle gap with no further wheel events.
+			map.on('wheel', (event) => {
+				if (dragState || rotateState?.kind === 'touch') return; // busy with another gesture
+				const point = pointFromClient(event.originalEvent.clientX, event.originalEvent.clientY);
+				const placementId = placedRegionAt(point);
+				if (typeof placementId !== 'string') return; // not over a region: zoom as usual
+				event.preventDefault(); // don't also zoom, MapLibre's default wheel behaviour
+
+				if (rotateState?.kind !== 'wheel' || rotateState.placementId !== placementId) {
+					if (rotateState) endRotate(); // finalize a wheel-rotate left running on another region
+					const placement = beginInteraction(placementId);
+					if (!placement) return;
+					rotateState = { kind: 'wheel', placementId };
+					pendingRotation = placement.rotation;
+				}
+				const step =
+					event.originalEvent.deltaY > 0 ? -WHEEL_ROTATE_STEP_DEGREES : WHEEL_ROTATE_STEP_DEGREES;
+				pendingRotation = (pendingRotation ?? 0) + step;
+				updateActivePlacement(placementId, { rotation: pendingRotation });
+
+				clearTimeout(wheelRotateTimeout);
+				wheelRotateTimeout = setTimeout(endRotate, WHEEL_ROTATE_IDLE_MS);
+			});
+
 			// Touch: MapLibre dispatches touch interaction as its own
 			// touchstart/touchmove/touchend/touchcancel events, never as the
 			// mouse events above (confirmed in maplibre-gl's own types --
 			// MapTouchEvent is a distinct event type from MapMouseEvent), so
 			// without these, a phone or tablet could never drag a region at
-			// all. Ignores any touch beyond the first, so a two-finger
-			// pinch/rotate gesture is left to MapLibre's own default handling
-			// rather than fighting a single-region drag for the same touch.
+			// all.
+			//
+			// A second finger starts rotating the same region a first finger
+			// is already on/dragging (PLAN.md §3/§4), rather than fighting it
+			// with MapLibre's own two-finger pinch/rotate of the whole map --
+			// that native gesture is only left to run when neither touch
+			// starts on a placed region.
 			map.on('touchstart', (event) => {
-				if (event.points.length > 1) return;
+				const touches = event.originalEvent.touches;
+
+				if (touches.length === 2) {
+					if (dragState) {
+						// A second finger joined an existing single-finger drag:
+						// commit the position reached so far (same as ending an
+						// ordinary drag) and switch to rotating that same region
+						// instead of also continuing to move it.
+						const placementId = dragState.placementId;
+						const finalCenter = pendingDragCenter;
+						dragState = undefined;
+						pendingDragCenter = undefined;
+						if (finalCenter) onDrag(placementId, finalCenter);
+						const placement = placements.find((candidate) => candidate.id === placementId);
+						if (!placement) return;
+						event.preventDefault();
+						rotateState = {
+							kind: 'touch',
+							placementId,
+							touchIds: [touches[0].identifier, touches[1].identifier],
+							startAngle: angleBetweenTouches(touches[0], touches[1]),
+							startRotation: placement.rotation
+						};
+						return;
+					}
+					if (rotateState) return; // already rotating something
+					const placementId = placedRegionAt(event.points[0]) ?? placedRegionAt(event.points[1]);
+					if (typeof placementId !== 'string') return; // neither touch on a region
+					const placement = beginInteraction(placementId);
+					if (!placement) return;
+					event.preventDefault();
+					rotateState = {
+						kind: 'touch',
+						placementId,
+						touchIds: [touches[0].identifier, touches[1].identifier],
+						startAngle: angleBetweenTouches(touches[0], touches[1]),
+						startRotation: placement.rotation
+					};
+					return;
+				}
+				if (touches.length > 2 || rotateState) return;
+
 				const placementId = placedRegionAt(event.point);
 				if (typeof placementId !== 'string') return;
 				// Per MapTouchEvent's own docs, this is what suppresses
@@ -448,10 +622,36 @@
 			});
 
 			map.on('touchmove', (event) => {
+				if (rotateState?.kind === 'touch') {
+					// Snapshotted into a local const so TypeScript keeps it
+					// narrowed to the 'touch' variant inside the .find()
+					// callbacks below -- narrowing a closed-over `let` doesn't
+					// otherwise persist across a callback boundary.
+					const activeRotate = rotateState;
+					const touches = event.originalEvent.touches;
+					const a = Array.from(touches).find((t) => t.identifier === activeRotate.touchIds[0]);
+					const b = Array.from(touches).find((t) => t.identifier === activeRotate.touchIds[1]);
+					if (!a || !b) return; // one of the two tracked fingers lifted; touchend handles that
+					event.preventDefault();
+					const currentAngle = angleBetweenTouches(a, b);
+					const deltaDegrees = ((currentAngle - activeRotate.startAngle) * 180) / Math.PI;
+					pendingRotation = activeRotate.startRotation + deltaDegrees;
+					if (rotateFrameRequested) return;
+					rotateFrameRequested = true;
+					requestAnimationFrame(() => {
+						rotateFrameRequested = false;
+						if (!rotateState || pendingRotation === undefined) return;
+						updateActivePlacement(rotateState.placementId, { rotation: pendingRotation });
+					});
+					return;
+				}
 				if (!dragState) return;
 				if (event.points.length > 1) {
-					// A second finger joined mid-drag: let native pinch/rotate
-					// take over rather than fighting it with a region drag.
+					// Defensive fallback: touchstart's own multi-touch handling
+					// above normally already converts a second finger joining
+					// into a rotate before any touchmove could see it. If that
+					// somehow didn't happen, end the drag and let native
+					// pinch/rotate take over rather than leaving it stuck.
 					endDrag();
 					return;
 				}

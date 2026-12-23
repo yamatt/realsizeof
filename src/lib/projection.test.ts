@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { boundsCenter, geometryBounds } from './geometry';
-import { fromMercator, repositionGeometry, scaleCorrectionFactor, toMercator } from './projection';
+import {
+	fromMercator,
+	repositionGeometry,
+	rotateGeometry,
+	scaleCorrectionFactor,
+	toMercator
+} from './projection';
 
 describe('toMercator / fromMercator', () => {
 	it('maps (0, 0) to the centre of normalized Mercator space', () => {
@@ -147,5 +153,67 @@ describe('repositionGeometry', () => {
 	it('leaves a GeometryCollection untouched rather than guessing at a transform', () => {
 		const collection: GeoJSON.GeometryCollection = { type: 'GeometryCollection', geometries: [] };
 		expect(repositionGeometry(collection, [0, 0], [10, 10])).toBe(collection);
+	});
+});
+
+describe('rotateGeometry', () => {
+	it('is a no-op at 0 degrees', () => {
+		const home = square(10, 20, 2);
+		const result = rotateGeometry(home, [10, 20], 0);
+		expect(result).toBe(home);
+	});
+
+	it('rotates a point due east of centre to due south after +90 degrees', () => {
+		// A single point directly east of centre (same latitude), not a
+		// square's corner (which sits on a diagonal, not a cardinal
+		// direction). Tiny offset, same reasoning as repositionGeometry's
+		// centring test: keeps Mercator's y-axis nonlinearity from drifting
+		// the degree-space answer away from the exact geometric one being
+		// checked here.
+		const eastPoint: GeoJSON.Polygon = {
+			type: 'Polygon',
+			coordinates: [
+				[
+					[0.001, 0],
+					[0.001, 0],
+					[0.001, 0]
+				]
+			]
+		};
+		const result = rotateGeometry(eastPoint, [0, 0], 90);
+		const [lng, lat] = result.coordinates[0][0];
+		expect(lng).toBeCloseTo(0, 5); // no longer east
+		expect(lat).toBeLessThan(-0.0009); // now south, not north
+	});
+
+	it('returns to the original shape after a full 360-degree turn', () => {
+		const home = square(30, -10, 2);
+		const result = rotateGeometry(home, [30, -10], 360);
+		for (let i = 0; i < home.coordinates[0].length; i++) {
+			expect(result.coordinates[0][i][0]).toBeCloseTo(home.coordinates[0][i][0], 6);
+			expect(result.coordinates[0][i][1]).toBeCloseTo(home.coordinates[0][i][1], 6);
+		}
+	});
+
+	it("doesn't change how far each point is from the rotation centre", () => {
+		// A pure rotation must preserve distances to the pivot (in the same
+		// Mercator-projected space it operates in) -- confirms this isn't
+		// accidentally also scaling or skewing the shape.
+		const center: GeoJSON.Position = [-40, 55];
+		const home = square(-40, 55, 3);
+		const result = rotateGeometry(home, center, 37);
+		const centerXY = toMercator(center);
+		for (let i = 0; i < home.coordinates[0].length; i++) {
+			const beforeXY = toMercator(home.coordinates[0][i] as GeoJSON.Position);
+			const afterXY = toMercator(result.coordinates[0][i] as GeoJSON.Position);
+			const beforeDist = Math.hypot(beforeXY.x - centerXY.x, beforeXY.y - centerXY.y);
+			const afterDist = Math.hypot(afterXY.x - centerXY.x, afterXY.y - centerXY.y);
+			expect(afterDist).toBeCloseTo(beforeDist, 9);
+		}
+	});
+
+	it('leaves a GeometryCollection untouched rather than guessing at a transform', () => {
+		const collection: GeoJSON.GeometryCollection = { type: 'GeometryCollection', geometries: [] };
+		expect(rotateGeometry(collection, [0, 0], 45)).toBe(collection);
 	});
 });

@@ -85,3 +85,39 @@ export function repositionGeometry<G extends GeoJSON.Geometry>(
 	});
 	return { ...geometry, coordinates } as G;
 }
+
+// Spins a region's geometry in place around `center`, purely cosmetic (it
+// doesn't touch the geometry's size, so it can't throw off the true-size
+// comparison repositionGeometry already produces) -- for lining a shape's
+// long axis up against another's, e.g. laying Japan along the UK-to-Spain
+// span. Composed *after* repositionGeometry: the caller rotates the already
+// home-to-current-repositioned shape around its (already-moved) current
+// centre, not the raw home geometry.
+//
+// Works in Mercator-projected space, not raw lng/lat degrees, for the same
+// reason repositionGeometry does: a flat rotation in degree-space wouldn't
+// match what's actually drawn on screen, since Mercator's y axis isn't
+// linear in latitude.
+export function rotateGeometry<G extends GeoJSON.Geometry>(
+	geometry: G,
+	center: GeoJSON.Position,
+	degrees: number
+): G {
+	if (geometry.type === 'GeometryCollection') return geometry;
+	if (degrees === 0) return geometry;
+
+	const angle = degrees * DEG2RAD;
+	const cos = Math.cos(angle);
+	const sin = Math.sin(angle);
+	const centerXY = toMercator(center);
+	const coordinates = mapPositions(geometry.coordinates as NestedPosition, (position) => {
+		const xy = toMercator(position);
+		const dx = xy.x - centerXY.x;
+		const dy = xy.y - centerXY.y;
+		return fromMercator({
+			x: centerXY.x + dx * cos - dy * sin,
+			y: centerXY.y + dx * sin + dy * cos
+		});
+	});
+	return { ...geometry, coordinates } as G;
+}

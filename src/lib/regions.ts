@@ -23,12 +23,18 @@ export type RegionFeature = GeoJSON.Feature<GeoJSON.Geometry, RegionProperties>;
 // the region is dragged, and is what WorldMap.svelte's scale-correction
 // transform actually renders. The two start identical (freshly placed,
 // not yet dragged); dragging only ever changes `current`.
+//
+// `rotation` is in degrees, applied around `currentCenter` after the
+// scale-correction transform (PLAN.md §4) -- purely cosmetic orientation,
+// for lining a shape's long axis up against another's, with no effect on
+// its (already true-to-size) area.
 export interface Placement {
 	id: string;
 	region: RegionFeature;
 	color: string;
 	homeCenter: GeoJSON.Position;
 	currentCenter: GeoJSON.Position;
+	rotation: number;
 }
 
 export function createPlacement(id: string, region: RegionFeature, color: string): Placement {
@@ -37,7 +43,7 @@ export function createPlacement(id: string, region: RegionFeature, color: string
 	// bounds to anchor on; falls back to the world's centre rather than
 	// crashing, since this is a defensive fallback, not an expected path.
 	const center = bounds ? boundsCenter(bounds) : [0, 0];
-	return { id, region, color, homeCenter: center, currentCenter: center };
+	return { id, region, color, homeCenter: center, currentCenter: center, rotation: 0 };
 }
 
 export async function loadCountries(): Promise<RegionFeature[]> {
