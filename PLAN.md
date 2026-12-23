@@ -90,9 +90,10 @@ This needs more thought than it first looks like, because we now have (at least)
 
 ### 6a. Countries
 
-- Source: [Natural Earth](https://www.naturalearthdata.com/) (public domain) is the standard choice — comes in multiple resolutions (1:10m / 1:50m / 1:110m), has a sensible country list, permissive license, and is what most "compare country sizes" projects use. Alternative: [geoBoundaries](https://www.geoboundaries.org/) (also open, slightly different disputed-territory handling).
-- Need a name → ISO code → geometry lookup for the search box (e.g. ISO 3166-1 alpha-2/alpha-3 + common names, so "UK"/"United Kingdom"/"Great Britain" all resolve).
-- **Open question, no solution yet:** how to handle disputed territories / multiple names for the same place / micro-states with tiny geometry that's hard to grab and drag. Confirmed as a real issue, but nobody has a concrete fix in mind right now — default/fallback for v1 is to just ship Natural Earth's own country list as-is and revisit specific disputes only if/when they come up as actual complaints, rather than trying to solve it up front.
+**Decided (revised from Natural Earth):** [`@geo-maps/countries-land-10km`](https://github.com/simonepri/geo-maps) (OSM-derived, ODbL), not Natural Earth as originally planned. Same reasoning as the basemap's data-source switch in §5 — one upstream data family instead of two, and `world-atlas`'s invalid-geometry defect (§5) is reason enough to not introduce Natural Earth data anywhere else in the project either. 10km absolute error, not the finer 1km/100m variants: a 20x+ size difference for detail that doesn't matter at the zoom levels this tool uses, same tradeoff as §5. Built by `scripts/build-regions.mjs` → `static/regions/countries.geojson`.
+
+- Each source feature carries only an ISO 3166-1 alpha-3 code (e.g. `JPN`) and no name; names are resolved at build time via `i18n-iso-countries` and baked into the output (220 of 221 codes resolve automatically; Kosovo's `XKX` isn't a real ISO code, so it's a one-line manual override) — the client gets plain `{id, name, kind, geometry}` GeoJSON, never a country-name-lookup library of its own.
+- **Open question, no solution yet:** how to handle disputed territories / multiple names for the same place / micro-states with tiny geometry that's hard to grab and drag. Confirmed as a real issue, but nobody has a concrete fix in mind right now — default/fallback for v1 is to just ship this dataset's own country list as-is and revisit specific disputes only if/when they come up as actual complaints, rather than trying to solve it up front.
 
 ### 6b. Seas, oceans, large lakes
 
@@ -103,7 +104,7 @@ This needs more thought than it first looks like, because we now have (at least)
 
 ### 6c. Continents
 
-- No separate shape dataset needed: Natural Earth's country polygons already carry a `CONTINENT` attribute, so a continent shape can be derived at build time by dissolving/unioning all countries that share a continent value into one multipolygon. Same source as §6a, just aggregated differently — no new license or convention to deal with.
+- No separate shape dataset needed: a continent shape can be derived at build time by dissolving/unioning all countries that share a continent into one multipolygon, same source as §6a, just aggregated differently. **Needs revisiting now that §6a moved to `@geo-maps` instead of Natural Earth:** the original plan leaned on Natural Earth's own `CONTINENT` attribute per country, which `@geo-maps` doesn't carry (it ships only an ISO alpha-3 code) — so this now needs a separate country-code → continent lookup table added at build time (several small, well-known datasets/packages exist for this), not a free attribute read. Not yet implemented.
 - Fixed list of 7 (see the continents note in §3) rather than a searchable long tail, so this is also simpler on the search/UI side than countries or seas.
 - **Decided:** include Antarctica as a placeable continent, same as the other six — no special-casing.
 
@@ -156,7 +157,7 @@ This needs more thought than it first looks like, because we now have (at least)
 
 1. **Scaffold**: SvelteKit project (static adapter), GitHub Pages deploy workflow, empty full-viewport map rendering with chosen base layer. ✅
 2. **Basemap**: real self-built land/ocean PMTiles backdrop (§5), rendered in MapLibre. ✅
-3. **Static region layer**: country GeoJSON bundle built/pipelined in first (continents, derived from the same data, can follow quickly; seas/oceans/lakes come later once §6b is settled), one hardcoded country rendered on the map.
+3. **Static region layer**: ✅ country GeoJSON bundle built/pipelined (§6a), one hardcoded country (Japan) rendered on the map as a proof of the data/rendering path. Continents (derived from the same data, §6c) and seas/oceans/lakes (§6b) still to come.
 4. **Search**: search box wired to the region list, selecting one places it in a random colour at its true location.
 5. **Drag + correction**: implement and verify the latitude scale-correction math; drag one region around and confirm it matches thetruesize.com's behaviour on known comparisons.
 6. **Multiple regions**: support placing/dragging several at once (any mix of kinds), remove/reset.
