@@ -61,7 +61,7 @@ export default defineConfig(
 		rules: noTypeInfoRules
 	},
 	{
-		files: ['**/*.js', '**/*.svelte.js'],
+		files: ['**/*.js', '**/*.svelte.js', '**/*.mjs'],
 		languageOptions: {
 			globals: { ...globals.browser, ...globals.node }
 		}

@@ -65,17 +65,22 @@ This is the whole point of the site, so it's worth being explicit about the mech
 
 ## 5. Map tiles & privacy
 
-**Decided:** self-render our own vector tiles from OpenStreetMap data, bundled as a single [PMTiles](https://protomaps.com/) file and served as a static asset from GitHub Pages — no tile server, no third-party runtime requests, no API key. Rendered in **MapLibre GL JS** (per §4) via the [`pmtiles` protocol plugin](https://github.com/protomaps/PMTiles), which registers a `pmtiles://` URL scheme MapLibre can read tiles from directly over HTTP range requests — no separate tile server, same as the Leaflet-based approach would have needed, just on the faster renderer. Styled with a full Mapbox-style-spec JSON (MapLibre is Mapbox GL JS's open-source continuation and consumes the same style format) so it reads as a clean, Mapbox-Streets-like basemap — and because it's the real style spec here, not a cut-down paint-rules approximation, matching that look is more direct than it would have been on Leaflet.
+**Decided:** self-render our own vector tiles, bundled as a single [PMTiles](https://protomaps.com/) file and served as a static asset from GitHub Pages — no tile server, no third-party runtime requests, no API key. Rendered in **MapLibre GL JS** (per §4) via the [`pmtiles` protocol plugin](https://github.com/protomaps/PMTiles), which registers a `pmtiles://` URL scheme MapLibre can read tiles from directly over HTTP range requests.
 
-How this works in practice:
+**Revised source (was OpenStreetMap, now Natural Earth):** the plan originally called for building tiles from an OSM extract via Planetiler/Tilemaker. In practice, implementing milestone 1's basemap, that turned out to be the wrong tool for this job and was swapped for Natural Earth instead:
 
-- A build-time (not runtime) pipeline pulls an OSM extract and generates vector tiles into one `.pmtiles` file, using a tool like [Planetiler](https://github.com/onthegomap/planetiler) or [Tilemaker](https://github.com/systemed/tilemaker) — both are designed for exactly this ("build your own basemap tiles from OSM, offline, no server").
-- Since we only need country/continent/sea-scale detail (not street-level), the tile set stays low-zoom (roughly z0–z6/7), which keeps the `.pmtiles` file a reasonable size to regenerate and publish regularly.
-- **Regeneration & publishing (§13)**: a scheduled monthly GitHub Actions workflow re-pulls the OSM extract, rebuilds the `.pmtiles` file, and publishes it alongside the site.
-- The PMTiles format lets MapLibre fetch only the byte ranges it needs over plain HTTP range requests, so "static file on GitHub Pages" really is enough — no backend, no tile server, ever.
-- Starting point for the style: one of Protomaps' own open basemap styles (already MapLibre-style JSON) reskinned toward Mapbox Streets' palette and label density, rather than writing a style from scratch.
+- We only ever need country/continent/ocean-scale detail (zoom 0–6/7), never street level. Natural Earth's land/coastline data is purpose-built for exactly that small-scale range, whereas OSM is a street-level dataset that has to be filtered and generalized down to get the same result — much more build machinery (a JVM tool, a multi-gigabyte planet extract) for a worse-fitting source.
+- It's the same data source §6a already uses for country/continent shapes, so the whole site now draws on one upstream dataset instead of two.
+- The actual pipeline is small and dependency-light: `world-atlas` (an npm-published mirror of Natural Earth as TopoJSON) → `topojson-client` to get GeoJSON → `tippecanoe` to cut vector tiles → the `pmtiles` CLI ([go-pmtiles](https://github.com/protomaps/go-pmtiles)) to pack them into one file. See `scripts/build-basemap.mjs` (run via `npm run build:basemap`).
+- Current output: `static/basemap.pmtiles`, zoom 0–6, ~800 KB, land fill + ocean background. Checked into the repo like any other static asset.
+- Styling is currently a minimal hand-written MapLibre style (flat land/ocean fill colours) rather than a full Mapbox-Streets-style reskin — there's no road/label data in this tileset to style, since none of that is relevant at the zoom levels this tool uses. A closer "Mapbox-like" look (if wanted) would mean refining this style's colours/typography choices, not swapping the data source again.
+- Known rough edge: faint seams visible at some tile boundaries (a common vector-tile fill artifact at polygon edges) — cosmetic, left for the polish pass (§9/milestone 9).
 
-This resolves the map-base-layer and rendering-tech open questions from the previous draft: MapLibre GL JS + self-built OSM-derived PMTiles.
+What's unchanged from the original decision: self-rendered, bundled as one static file, no backend or tile server ever, PMTiles' HTTP range-request support is what makes "static file on GitHub Pages" sufficient.
+
+- **Regeneration & publishing (§13)**: a scheduled monthly GitHub Actions workflow should re-run `npm run build:basemap` (which re-pulls `world-atlas` via npm — no large external download) and commit/publish the refreshed `.pmtiles` file. Not yet implemented (milestone 10).
+
+This resolves the map-base-layer and rendering-tech open questions from the previous draft: MapLibre GL JS + a self-built, Natural-Earth-derived PMTiles basemap.
 
 ## 6. Region shape data
 
@@ -147,17 +152,18 @@ This needs more thought than it first looks like, because we now have (at least)
 
 ## 12. Rough milestones
 
-1. **Scaffold**: SvelteKit project (static adapter), GitHub Pages deploy workflow, empty full-viewport map rendering with chosen base layer.
-2. **Static region layer**: country GeoJSON bundle built/pipelined in first (continents, derived from the same data, can follow quickly; seas/oceans/lakes come later once §6b is settled), one hardcoded country rendered on the map.
-3. **Search**: search box wired to the region list, selecting one places it in a random colour at its true location.
-4. **Drag + correction**: implement and verify the latitude scale-correction math; drag one region around and confirm it matches thetruesize.com's behaviour on known comparisons.
-5. **Multiple regions**: support placing/dragging several at once (any mix of kinds), remove/reset.
-6. **URL state**: encode/decode placed regions + positions to/from the URL so a link reproduces the view.
-7. **Continents**: derive the 7 continent shapes from the country dataset and wire into search/placement.
-8. **Seas/oceans/lakes**: integrate the second data source once §6b is resolved, extend search/placement to cover it.
-9. **Polish**: mobile/touch, accessibility pass, privacy note, favicon/branding, README.
-10. **CI/publishing**: set up the monthly scheduled data-refresh workflow (§13) alongside the regular build/deploy workflow.
-11. **Ship**: GitHub Pages live, README updated with link + screenshot.
+1. **Scaffold**: SvelteKit project (static adapter), GitHub Pages deploy workflow, empty full-viewport map rendering with chosen base layer. ✅
+2. **Basemap**: real self-built land/ocean PMTiles backdrop (§5), rendered in MapLibre. ✅
+3. **Static region layer**: country GeoJSON bundle built/pipelined in first (continents, derived from the same data, can follow quickly; seas/oceans/lakes come later once §6b is settled), one hardcoded country rendered on the map.
+4. **Search**: search box wired to the region list, selecting one places it in a random colour at its true location.
+5. **Drag + correction**: implement and verify the latitude scale-correction math; drag one region around and confirm it matches thetruesize.com's behaviour on known comparisons.
+6. **Multiple regions**: support placing/dragging several at once (any mix of kinds), remove/reset.
+7. **URL state**: encode/decode placed regions + positions to/from the URL so a link reproduces the view.
+8. **Continents**: derive the 7 continent shapes from the country dataset and wire into search/placement.
+9. **Seas/oceans/lakes**: integrate the second data source once §6b is resolved, extend search/placement to cover it.
+10. **Polish**: mobile/touch, accessibility pass, privacy note, favicon/branding, README.
+11. **CI/publishing**: set up the monthly scheduled data-refresh workflow (§13) alongside the regular build/deploy workflow.
+12. **Ship**: GitHub Pages live, README updated with link + screenshot.
 
 ## 13. CI & publishing
 
