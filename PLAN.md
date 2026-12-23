@@ -4,7 +4,7 @@ A privacy-respecting, ad-free reimplementation of [thetruesize.com](https://thet
 
 ## 1. Goal
 
-Let a user pick a region — a country, but also a sea, ocean, or large lake — see it rendered on a world map in a random colour, and drag it anywhere on the map. As it moves, its on-screen shape/size is corrected so it still represents its *true* relative size at that latitude (countering the distortion inherent in flat map projections) — the core "aha" of the original site (Greenland isn't actually bigger than Africa; Japan is about as long as UK-to-Spain), extended to things like "the Mediterranean is smaller than you think" or "Lake Superior vs. the North Sea."
+Let a user pick a region — a country, a continent, or a sea, ocean, or large lake — see it rendered on a world map in a random colour, and drag it anywhere on the map. As it moves, its on-screen shape/size is corrected so it still represents its *true* relative size at that latitude (countering the distortion inherent in flat map projections) — the core "aha" of the original site (Greenland isn't actually bigger than Africa; Japan is about as long as UK-to-Spain), extended to things like "the Mediterranean is smaller than you think" or "Lake Superior vs. the North Sea."
 
 No ads, no trackers, no analytics, no account, no backend. Everything ships as static files.
 
@@ -12,13 +12,14 @@ No ads, no trackers, no analytics, no account, no backend. Everything ships as s
 
 - Not trying to clone every feature of thetruesize.com (saved comparisons, embeds, etc.) — just the core compare-by-dragging experience.
 - Not building a general-purpose GIS tool.
-- Not supporting sub-national regions (US states, etc.) in v1 — countries (plus seas/oceans/lakes, see §3) only.
+- Not supporting sub-national regions (US states, etc.) in v1 — countries, continents, and seas/oceans/lakes (see §3) only.
+- Not picking a side on "how many continents are there" — see §3's continents note and §6d.
 - Not optimizing for every historical/disputed-territory edge case on day one (see Open Questions).
 
 ## 3. Core features (MVP)
 
 1. Full-viewport world map.
-2. A search box covering multiple kinds of region — country, sea, ocean, large lake — (by name, maybe ISO code for countries) that adds the selected shape to the map in a random colour.
+2. A search box covering multiple kinds of region — country, continent, sea, ocean, large lake — (by name, maybe ISO code for countries) that adds the selected shape to the map in a random colour.
 3. The outline is draggable anywhere on the map.
 4. While dragging, the shape is continuously re-scaled so its apparent size reflects true relative size at its current latitude, not just a naive re-projection.
 5. Multiple regions (of any mix of kinds) can be placed/dragged at once, for side-by-side comparison.
@@ -26,7 +27,9 @@ No ads, no trackers, no analytics, no account, no backend. Everything ships as s
 7. Works on both desktop (mouse) and mobile/tablet (touch).
 8. **Shareable URL**: the current state (which regions are placed, their colours, and where they've been dragged to) is reflected in the page URL, so copying/sending the link reproduces the same view for someone else. No account, no server-side storage — it's pure client-side state encoded into the URL (query string or hash).
 
-**Open question:** does a sea/ocean/lake behave identically to a country in the UI (same search box, same drag/scale mechanics), or does it need its own treatment (e.g. a toggle/filter for "countries" vs. "bodies of water" in search, since the lists come from different datasets and a plain name search could get confusing with both in one box)?
+**Open question:** does a sea/ocean/lake/continent behave identically to a country in the UI (same search box, same drag/scale mechanics), or does it need its own treatment (e.g. a toggle/filter by kind in search, since the lists come from different datasets and a plain name search could get confusing with everything in one box)?
+
+**Note on continents:** "how many continents are there" is a genuinely contentious question (5/6/7-continent models disagree on Europe/Asia as one or two, and on whether the Americas are one or two). We're sidestepping the argument rather than taking a side: support all continents from the standard 7-continent model (Africa, Antarctica, Asia, Australia/Oceania, Europe, North America, South America) and leave the model debate alone rather than offering alternate groupings in v1.
 
 **Open question (URL state):** what exactly goes in the URL — region ids + current lat/lng (and maybe rotation, if we ever add that) is the minimum; do we also encode assigned colours (so a reloaded/shared link looks identical, not just same positions with new random colours) and map viewport (center/zoom)? Needs to stay compact and human-unreadable-but-not-alarming (a long opaque-ish string is fine; this is also the first feature that's an *exception* to "no state at all" in the privacy posture, so it's worth being explicit that it's all client-side/in the URL itself, never sent anywhere).
 
@@ -60,7 +63,7 @@ The map itself needs *something* to render land/ocean/borders. Options, roughly 
 
 ## 6. Region shape data
 
-This needs more thought than it first looks like, because we now have (at least) three different kinds of shape, almost certainly from three different datasets with different conventions, resolutions, and licenses — this is flagged as unresolved rather than decided below.
+This needs more thought than it first looks like, because we now have (at least) four different kinds of shape, drawing on several different datasets with different conventions, resolutions, and licenses — this is flagged as unresolved rather than decided below.
 
 ### 6a. Countries
 - Source: [Natural Earth](https://www.naturalearthdata.com/) (public domain) is the standard choice — comes in multiple resolutions (1:10m / 1:50m / 1:110m), has a sensible country list, permissive license, and is what most "compare country sizes" projects use. Alternative: [geoBoundaries](https://www.geoboundaries.org/) (also open, slightly different disputed-territory handling).
@@ -71,9 +74,14 @@ This needs more thought than it first looks like, because we now have (at least)
 - Oceans and lakes: Natural Earth also ships physical-vectors layers for oceans and lakes (`ne_*_ocean`, `ne_*_lakes`), so the same pipeline/source can likely cover large lakes and the major oceans without a second dataset.
 - Seas are the harder case: a "sea" (Mediterranean, North Sea, Sea of Japan, ...) isn't a universally agreed-upon polygon the way a country border is — it's a named, commonly-understood-but-fuzzily-bounded part of an ocean. The standard reference for this is the IHO's "Limits of Oceans and Seas" (as digitized by [marineregions.org](https://www.marineregions.org/)/VLIZ, the "IHO Sea Areas" dataset) — free to use, but a different source, license, and geometry convention than Natural Earth, so it's a separate integration, not a free extension of §6a.
 - **Open question (blocking, needs a decision before §6 work starts):** confirm marineregions.org's IHO Sea Areas as the seas source (license terms, attribution requirements), and confirm whether Natural Earth's ocean/lake layers are detailed enough for the "large lakes" use case or whether a dedicated lakes dataset (e.g. HydroLAKES) is needed for anything beyond the handful of largest lakes.
-- Once sources are settled, all three kinds likely still get unified into one internal shape format (GeoJSON/TopoJSON + a common `{id, name, kind, geometry}` record) so search/placement/drag code doesn't need to care which dataset a shape came from.
+- Once sources are settled, all kinds likely still get unified into one internal shape format (GeoJSON/TopoJSON + a common `{id, name, kind, geometry}` record) so search/placement/drag code doesn't need to care which dataset a shape came from.
 
-### 6c. Common pipeline
+### 6c. Continents
+- No separate shape dataset needed: Natural Earth's country polygons already carry a `CONTINENT` attribute, so a continent shape can be derived at build time by dissolving/unioning all countries that share a continent value into one multipolygon. Same source as §6a, just aggregated differently — no new license or convention to deal with.
+- Fixed list of 7 (see the continents note in §3) rather than a searchable long tail, so this is also simpler on the search/UI side than countries or seas.
+- **Open question:** does Antarctica make sense in this comparison tool at all (it's enormous and sparsely differentiated on most world projections) — probably still worth including for completeness/consistency, but worth a sanity check once it's actually on screen.
+
+### 6d. Common pipeline
 - Pre-process whichever source shapefiles into a single simplified GeoJSON/TopoJSON bundle at build time (not shipped raw) — simplify geometry for file size and drag performance, keep enough detail to be recognisable.
 - Build-time pipeline (not runtime) so the static site never fetches/parses raw shapefiles in the browser.
 
@@ -112,21 +120,23 @@ This needs more thought than it first looks like, because we now have (at least)
 2. **Rendering tech**: Leaflet vs. D3-geo/Canvas? Depends on #1.
 3. **Country data source & resolution**: Natural Earth 1:50m vs 1:110m (file size/performance vs. detail), and how to handle disputed territories/micro-states.
 4. **Seas/oceans/lakes data source**: confirm marineregions.org IHO Sea Areas for seas, and whether Natural Earth's ocean/lake layers suffice or a dedicated lakes dataset (e.g. HydroLAKES) is needed. (§6b)
-5. Does search unify all region kinds in one box, or separate/filterable by kind (country vs. body of water)? (§3)
+5. Does search unify all region kinds in one box, or separate/filterable by kind (country vs. continent vs. body of water)? (§3)
 6. Multiple simultaneous regions on screen — any limit? Any UI for listing/managing what's currently placed (besides clicking each one)?
 7. **URL state encoding**: exactly what's encoded (region ids + position, vs. also colour and map viewport), and how compact/readable it should be. (§3.8)
 8. **Svelte scope**: plain Svelte + Vite, or SvelteKit with the static adapter? Leaning toward plain Svelte + Vite for a site this size unless we find a concrete reason to want SvelteKit's routing. (§7)
-9. Any branding/naming — is "truesizeof" (per the repo name) the public-facing name, distinct enough from the original to avoid confusion, or do we want a clearly different name/visual identity?
-10. License for the project itself (repo currently has a LICENSE file — worth confirming it says what we want, e.g. MIT, and that it's compatible with the Natural Earth / marineregions.org data licenses for redistribution).
+9. Include Antarctica as a placeable continent, or leave it out as a special case? (§6c)
+10. Any branding/naming — is "truesizeof" (per the repo name) the public-facing name, distinct enough from the original to avoid confusion, or do we want a clearly different name/visual identity?
+11. License for the project itself (repo currently has a LICENSE file — worth confirming it says what we want, e.g. MIT, and that it's compatible with the Natural Earth / marineregions.org data licenses for redistribution).
 
 ## 12. Rough milestones
 
 1. **Scaffold**: Svelte + Vite project, GitHub Pages deploy workflow, empty full-viewport map rendering with chosen base layer.
-2. **Static region layer**: country GeoJSON bundle built/pipelined in first (seas/oceans/lakes can follow once §6b is settled), one hardcoded country rendered on the map.
+2. **Static region layer**: country GeoJSON bundle built/pipelined in first (continents, derived from the same data, can follow quickly; seas/oceans/lakes come later once §6b is settled), one hardcoded country rendered on the map.
 3. **Search**: search box wired to the region list, selecting one places it in a random colour at its true location.
 4. **Drag + correction**: implement and verify the latitude scale-correction math; drag one region around and confirm it matches thetruesize.com's behaviour on known comparisons.
 5. **Multiple regions**: support placing/dragging several at once (any mix of kinds), remove/reset.
 6. **URL state**: encode/decode placed regions + positions to/from the URL so a link reproduces the view.
-7. **Seas/oceans/lakes**: integrate the second data source once §6b is resolved, extend search/placement to cover it.
-8. **Polish**: mobile/touch, accessibility pass, privacy note, favicon/branding, README.
-9. **Ship**: GitHub Pages live, README updated with link + screenshot.
+7. **Continents**: derive the 7 continent shapes from the country dataset and wire into search/placement.
+8. **Seas/oceans/lakes**: integrate the second data source once §6b is resolved, extend search/placement to cover it.
+9. **Polish**: mobile/touch, accessibility pass, privacy note, favicon/branding, README.
+10. **Ship**: GitHub Pages live, README updated with link + screenshot.
