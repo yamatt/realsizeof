@@ -539,20 +539,39 @@
 			// start/end event of its own, so a session (one placement split
 			// into 'dragging-region', committed once via onRotate) is instead
 			// closed out after a short idle gap with no further wheel events.
+			//
+			// Rotation pivots on the region's own anchor, not the cursor, so
+			// a step can carry the shape out from under the pointer -- if
+			// every tick re-hit-tested at the cursor's current position, the
+			// very next notch would then find nothing there and fall through
+			// to an ordinary zoom instead of continuing the rotation
+			// (reported directly: "once the region has rotated, it moves
+			// away from being under the mouse... so when you rotate again it
+			// zooms in instead"). Fixed by only hit-testing to *start* a
+			// gesture; once one is running, every further tick within the
+			// idle window keeps targeting the same region regardless of
+			// where the shape has since moved to -- the fix suggested
+			// ("a timer, if you've rotated... within a quarter of a second")
+			// is exactly WHEEL_ROTATE_IDLE_MS, already used below to end the
+			// gesture, just not yet used to keep it alive.
 			map.on('wheel', (event) => {
 				if (dragState || rotateState?.kind === 'touch') return; // busy with another gesture
-				const point = pointFromClient(event.originalEvent.clientX, event.originalEvent.clientY);
-				const placementId = placedRegionAt(point);
-				if (typeof placementId !== 'string') return; // not over a region: zoom as usual
-				event.preventDefault(); // don't also zoom, MapLibre's default wheel behaviour
 
-				if (rotateState?.kind !== 'wheel' || rotateState.placementId !== placementId) {
-					if (rotateState) endRotate(); // finalize a wheel-rotate left running on another region
+				let placementId: string;
+				if (rotateState?.kind === 'wheel') {
+					placementId = rotateState.placementId; // mid-gesture: keep targeting it, cursor or not
+				} else {
+					const point = pointFromClient(event.originalEvent.clientX, event.originalEvent.clientY);
+					const hit = placedRegionAt(point);
+					if (typeof hit !== 'string') return; // not over a region: zoom as usual
+					placementId = hit;
+
 					const placement = beginInteraction(placementId);
 					if (!placement) return;
 					rotateState = { kind: 'wheel', placementId };
 					pendingRotation = placement.rotation;
 				}
+				event.preventDefault(); // don't also zoom, MapLibre's default wheel behaviour
 				const step =
 					event.originalEvent.deltaY > 0 ? -WHEEL_ROTATE_STEP_DEGREES : WHEEL_ROTATE_STEP_DEGREES;
 				pendingRotation = (pendingRotation ?? 0) + step;
